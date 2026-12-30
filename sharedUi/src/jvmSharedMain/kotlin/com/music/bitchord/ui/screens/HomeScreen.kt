@@ -31,12 +31,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.music.bitchord.ui.haptics.HapticsSettings
+import com.music.bitchord.ui.components.PillSegmentedControl
 import com.music.bitchord.ui.components.ShelfRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -225,6 +228,15 @@ fun HomeScreen(
     // (see [SpeedDialShelf]); off leaves the shelf as the feed's other rows are.
     val speedDialOn by SpeedDialSetting.enabled.collectAsState()
     val chipFeed = selectedChip != null
+    // Two top tabs on Home: 0 = Beranda (Home), 1 = Rekomendasi (Recommendations).
+    var selectedHomeTab by rememberSaveable { mutableIntStateOf(HOME_TAB_HOME) }
+    val recommendationsListState = rememberLazyListState()
+    val activeListState = if (selectedHomeTab == HOME_TAB_RECOMMENDATIONS) recommendationsListState else listState
+    val homeTabLabel = stringResource(Res.string.home_tab_home)
+    val recommendationsTabLabel = stringResource(Res.string.home_tab_recommendations)
+    val tabLabels = remember(homeTabLabel, recommendationsTabLabel) {
+        listOf(homeTabLabel, recommendationsTabLabel)
+    }
     // Find Your Mood's order: shuffled anew on each launch and each pull to
     // refresh, held still while the page is scrolled or left and come back to.
     var moodSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
@@ -237,110 +249,138 @@ fun HomeScreen(
     ) {
     // The loops also hold still while the feed is being scrolled — see
     // LocalArtworkScrolling for why that is asked rather than provided.
-    PausedWhileScrolling(listState) {
+    PausedWhileScrolling(activeListState) {
 
     Box(modifier) {
-    PullToRefresh(
-        refreshing = refreshing,
-        onRefresh = onRefresh,
-        state = pullState,
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            // The heading sits higher than the other tabs' first row: pull the
-            // whole feed up by [HOME_TITLE_LIFT] with it.
-            contentPadding = if (title != null) {
-                PaddingValues(
-                    top = (contentPadding.calculateTopPadding() - HOME_TITLE_LIFT).coerceAtLeast(0.dp),
-                    bottom = contentPadding.calculateBottomPadding(),
-                )
-            } else {
-                contentPadding
-            },
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = if (title != null) {
+                        (contentPadding.calculateTopPadding() - HOME_TITLE_LIFT).coerceAtLeast(0.dp)
+                    } else {
+                        contentPadding.calculateTopPadding()
+                    },
+                ),
         ) {
             if (title != null) {
-                item { HomeTitle(title, replayYear, onSantaCapTap = capTap) }
+                HomeTitle(title, replayYear, onSantaCapTap = capTap)
             }
-            if (!signedIn && onSignIn != null) {
-                item {
-                    // Read in this item, so a scroll starting or ending
-                    // recomposes the banner alone.
-                    SignInBanner(
-                        onSignIn = onSignIn,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                        motion = LocalArtworkMotion.current && !listState.isScrollInProgress,
-                    )
-                }
-            }
-            if (onChipSelect != null && chips.isNotEmpty()) {
-                item(key = "home-chips") {
-                    HomeChipRow(chips, selectedChip, onChipSelect)
-                }
-            }
-            // Speed dial leads Home once the feed lands (see
-            // [withSpeedDialLeading]), so its grid holds that place meanwhile.
-            if (state is UiState.Loading && speedDialOn && !chipFeed) {
-                speedDialSkeleton()
-            }
-            // Top Picks can paint before the feed lands. Once it has, every
-            // row — Top Picks, moods and shelves alike — is drawn in the
-            // listener's own order by [homeRows].
-            if (state !is UiState.Success && onTopPickClick != null && !chipFeed &&
-                homeLayout.isVisible(HomeLayout.TOP_PICKS)
+            PillSegmentedControl(
+                options = tabLabels,
+                selectedIndex = selectedHomeTab,
+                onSelect = { selectedHomeTab = it },
+                modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 10.dp),
+            )
+        }
+        PullToRefresh(
+            refreshing = refreshing,
+            onRefresh = onRefresh,
+            state = pullState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            LazyColumn(
+                state = activeListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
             ) {
-                when {
-                    !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
-                        TopPicksShelf(
-                            picks = topPicks,
-                            listenerName = listenerName,
-                            onClick = onTopPickClick,
-                            onLongPress = onTopPickLongPress,
-                        )
-                    }
-                    topPicks == null && topPicksLoading -> topPicksSkeleton()
-                }
-            }
-            when (state) {
-                is UiState.Loading -> {
-                    if (recentlyPlayedLoading && !chipFeed) {
-                        recentlyPlayedSkeleton()
-                    }
-                    feedSkeleton()
-                }
-                is UiState.Error -> item {
-                    MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
-                }
-                is UiState.Success -> {
-                    if (recentlyPlayedLoading && !chipFeed) {
-                        recentlyPlayedSkeleton()
-                    }
-                    if (chipFeed && state.data.isEmpty()) {
-                        item { MessageState(stringResource(Res.string.home_chip_empty)) }
-                    }
-                    // A chip's feed is YouTube's category page: the page's own
-                    // rows step aside, and the listener's Home order is not
-                    // imposed on shelves it was never arranged for.
-                    homeRows(
-                        shelves = state.data,
-                        layout = if (chipFeed) HomeLayout.Default else homeLayout,
+                if (selectedHomeTab == HOME_TAB_RECOMMENDATIONS) {
+                    recommendationsRows(
+                        state = state,
                         topPicks = topPicks,
                         topPicksLoading = topPicksLoading,
                         listenerName = listenerName,
-                        onTopPickClick = onTopPickClick.takeUnless { chipFeed },
+                        onTopPickClick = onTopPickClick,
                         onTopPickLongPress = onTopPickLongPress,
-                        onMoodClick = onMoodClick.takeUnless { chipFeed },
-                        onMoodsShowAll = onMoodsShowAll,
-                        moodSeed = moodSeed,
                         onItemClick = onItemClick,
                         onItemLongPress = onItemLongPress,
+                        onRetry = onRetry,
                         currentSong = currentSong,
                         isPlaying = isPlaying,
-                        // A chip's feed is YouTube's page, not the listener's Home.
-                        speedDialGrid = speedDialOn && !chipFeed,
+                        loadingMore = loadingMore,
                     )
-                    if (loadingMore) feedMoreSkeleton()
+                } else {
+                    if (!signedIn && onSignIn != null) {
+                        item {
+                            // Read in this item, so a scroll starting or ending
+                            // recomposes the banner alone.
+                            SignInBanner(
+                                onSignIn = onSignIn,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                                motion = LocalArtworkMotion.current && !listState.isScrollInProgress,
+                            )
+                        }
+                    }
+                    if (onChipSelect != null && chips.isNotEmpty()) {
+                        item(key = "home-chips") {
+                            HomeChipRow(chips, selectedChip, onChipSelect)
+                        }
+                    }
+                    // Speed dial leads Home once the feed lands (see
+                    // [withSpeedDialLeading]), so its grid holds that place meanwhile.
+                    if (state is UiState.Loading && speedDialOn && !chipFeed) {
+                        speedDialSkeleton()
+                    }
+                    // Top Picks can paint before the feed lands. Once it has, every
+                    // row — Top Picks, moods and shelves alike — is drawn in the
+                    // listener's own order by [homeRows].
+                    if (state !is UiState.Success && onTopPickClick != null && !chipFeed &&
+                        homeLayout.isVisible(HomeLayout.TOP_PICKS)
+                    ) {
+                        when {
+                            !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
+                                TopPicksShelf(
+                                    picks = topPicks,
+                                    listenerName = listenerName,
+                                    onClick = onTopPickClick,
+                                    onLongPress = onTopPickLongPress,
+                                )
+                            }
+                            topPicks == null && topPicksLoading -> topPicksSkeleton()
+                        }
+                    }
+                    when (state) {
+                        is UiState.Loading -> {
+                            if (recentlyPlayedLoading && !chipFeed) {
+                                recentlyPlayedSkeleton()
+                            }
+                            feedSkeleton()
+                        }
+                        is UiState.Error -> item {
+                            MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
+                        }
+                        is UiState.Success -> {
+                            if (recentlyPlayedLoading && !chipFeed) {
+                                recentlyPlayedSkeleton()
+                            }
+                            if (chipFeed && state.data.isEmpty()) {
+                                item { MessageState(stringResource(Res.string.home_chip_empty)) }
+                            }
+                            // A chip's feed is YouTube's category page: the page's own
+                            // rows step aside, and the listener's Home order is not
+                            // imposed on shelves it was never arranged for.
+                            homeRows(
+                                shelves = state.data,
+                                layout = if (chipFeed) HomeLayout.Default else homeLayout,
+                                topPicks = topPicks,
+                                topPicksLoading = topPicksLoading,
+                                listenerName = listenerName,
+                                onTopPickClick = onTopPickClick.takeUnless { chipFeed },
+                                onTopPickLongPress = onTopPickLongPress,
+                                onMoodClick = onMoodClick.takeUnless { chipFeed },
+                                onMoodsShowAll = onMoodsShowAll,
+                                moodSeed = moodSeed,
+                                onItemClick = onItemClick,
+                                onItemLongPress = onItemLongPress,
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
+                                // A chip's feed is YouTube's page, not the listener's Home.
+                                speedDialGrid = speedDialOn && !chipFeed,
+                            )
+                            if (loadingMore) feedMoreSkeleton()
+                        }
+                    }
                 }
             }
         }
@@ -361,13 +401,120 @@ fun HomeScreen(
         // skeleton and no request in flight to explain it. Restarting on
         // [loadingMore] re-checks the moment a page settles, so the next one is
         // asked for while the tail is still on screen to show it loading.
-        LaunchedEffect(listState, loadingMore) {
+        LaunchedEffect(activeListState, loadingMore) {
             snapshotFlow {
-                val layout = listState.layoutInfo
+                val layout = activeListState.layoutInfo
                 (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
             }.collect { (lastVisible, total) ->
                 if (!loadingMore && total > 0 && lastVisible >= total - 3) loadMore()
             }
+        }
+    }
+}
+
+private const val HOME_TAB_HOME = 0
+private const val HOME_TAB_RECOMMENDATIONS = 1
+
+/**
+ * Scrollable Recommendations tab content: Top Picks at the top, followed by a
+ * vertical scrollable list of recommended tracks and any remaining collection shelves.
+ */
+private fun LazyListScope.recommendationsRows(
+    state: UiState<List<HomeShelf>>,
+    topPicks: List<TopPick>?,
+    topPicksLoading: Boolean,
+    listenerName: String?,
+    onTopPickClick: ((TopPick, String) -> Unit)?,
+    onTopPickLongPress: ((TopPick) -> Unit)?,
+    onItemClick: (ShelfItem, String) -> Unit,
+    onItemLongPress: ((ShelfItem) -> Unit)?,
+    onRetry: () -> Unit,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    loadingMore: Boolean,
+) {
+    if (onTopPickClick != null) {
+        when {
+            !topPicks.isNullOrEmpty() -> item(key = "rec-top-picks") {
+                TopPicksShelf(
+                    picks = topPicks,
+                    listenerName = listenerName,
+                    onClick = onTopPickClick,
+                    onLongPress = onTopPickLongPress,
+                )
+            }
+            topPicks == null && topPicksLoading -> topPicksSkeleton()
+        }
+    }
+
+    when (state) {
+        is UiState.Loading -> feedSkeleton()
+        is UiState.Error -> item(key = "rec-error") {
+            MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
+        }
+        is UiState.Success -> {
+            val trackEntries = buildList {
+                val seen = HashSet<String>()
+                state.data.forEach { shelf ->
+                    shelf.items.forEach { item ->
+                        val videoId = item.videoId
+                        if (videoId != null && seen.add(videoId)) {
+                            add(item to shelf.title)
+                        }
+                    }
+                }
+            }
+            val collectionShelves = state.data.mapNotNull { shelf ->
+                val collections = shelf.items.filter { it.videoId == null && it.browseId != null }
+                if (collections.isNotEmpty()) shelf.copy(items = collections) else null
+            }
+
+            if (trackEntries.isEmpty() && collectionShelves.isEmpty() && topPicks.isNullOrEmpty()) {
+                item(key = "rec-empty") {
+                    MessageState(stringResource(Res.string.recommendations_empty))
+                }
+            }
+
+            if (trackEntries.isNotEmpty()) {
+                item(key = "rec-tracks-header") {
+                    SectionHeader(title = stringResource(Res.string.recommendations_tracks_title))
+                }
+                val isCurrentTrack = trackEntries.map { it.first }.playingItemMatcher(currentSong)
+                items(
+                    count = trackEntries.size,
+                    key = { index -> "rec-track-${index}-${trackEntries[index].first.videoId}" },
+                ) { index ->
+                    val (item, shelfTitle) = trackEntries[index]
+                    Box(Modifier.padding(horizontal = PAGE_GUTTER)) {
+                        CompactTrackRow(
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            thumbnailUrl = item.thumbnailUrl,
+                            onClick = { onItemClick(item, shelfTitle) },
+                            onLongPress = onItemLongPress?.let { handler -> { handler(item) } },
+                            isCurrent = isCurrentTrack(item),
+                            isPlaying = isPlaying,
+                            isVideo = item.isVideo,
+                        )
+                    }
+                }
+            }
+
+            collectionShelves.forEachIndexed { index, shelf ->
+                item(key = "rec-shelf-${index}-${shelf.title}") {
+                    Spacer(Modifier.height(12.dp))
+                    Shelf(
+                        shelf = shelf,
+                        onItemClick = { item -> onItemClick(item, shelf.title) },
+                        onItemLongPress = onItemLongPress,
+                        currentSong = currentSong,
+                        isPlaying = isPlaying,
+                        largeHeader = true,
+                    )
+                }
+            }
+
+            if (loadingMore) feedMoreSkeleton()
         }
     }
 }
