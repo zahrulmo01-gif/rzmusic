@@ -42,15 +42,15 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleProdDebug --no-daemon
+      - name: Build Slim Release APK
+        run: ./gradlew :app:assembleProdRelease -Pbitchord.bundleWear=false --no-daemon
 
       - name: Upload APK Artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: rzmusic-prod-arm64-debug-apk
-          path: app/build/outputs/apk/prod/debug/app-prod-arm64-v8a-debug.apk
+          name: rzmusic-prod-arm64-release-apk
+          path: app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk
 
       - name: Send Download Link to Telegram (Success)
         if: success()
@@ -60,16 +60,16 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          APK_FILE=$(ls -1 app/build/outputs/apk/prod/debug/*arm64-v8a*.apk 2>/dev/null | head -n 1)
+          APK_FILE=$(ls -1 app/build/outputs/apk/prod/release/*arm64-v8a*.apk 2>/dev/null | head -n 1)
           if [ -z "$APK_FILE" ]; then
-            APK_FILE=$(ls -1 app/build/outputs/apk/prod/debug/*.apk | head -n 1)
+            APK_FILE=$(ls -1 app/build/outputs/apk/prod/release/*.apk | head -n 1)
           fi
           APK_SIZE=$(du -h "$APK_FILE" | cut -f1)
           APK_NAME=$(basename "$APK_FILE")
           curl -f -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
                -d chat_id="${TELEGRAM_CHAT_ID}" \
                -d parse_mode="HTML" \
-               --data-urlencode "text=✅ Build RZMusic berhasil!
+               --data-urlencode "text=✅ Build RZ Music berhasil!
           File: ${APK_NAME} (${APK_SIZE})
           Commit: ${COMMIT_MSG}
           Download Artifact:
