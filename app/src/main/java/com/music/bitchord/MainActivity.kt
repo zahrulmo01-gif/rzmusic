@@ -3771,8 +3771,11 @@ private fun BitChordApp(
                                     homeLayout = homeLayout,
                                     onSantaCapTap = playChristmas,
                                     selectedHomeTab = selectedHomeTab,
+                                    playbackPosition = player.position,
                                     playbackPositionMs = player.position.positionMs,
                                     playbackDurationMs = player.durationMs,
+                                    lyrics = lyrics,
+                                    lyricsChecked = lyricsChecked,
                                     onPlayPauseToggle = { togglePlayPause() },
                                     onSeekTo = { controller?.seekTo(it) },
                                     onTopPickLongPress = { pick ->

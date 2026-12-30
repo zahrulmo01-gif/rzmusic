@@ -123,8 +123,14 @@ import com.music.bitchord.ui.components.feedSkeleton
 import com.music.bitchord.ui.components.recentlyPlayedSkeleton
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.components.trackColumnWidth
+import com.music.bitchord.data.lyrics.LyricLine
+import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.ui.player.MeshGradientBackground
 import com.music.bitchord.ui.player.MeshPalette
+import com.music.bitchord.ui.player.SyncedLyricsPanel
+import com.music.bitchord.ui.player.ThinSlider
+import com.music.bitchord.ui.player.TransportRow
+import com.music.bitchord.ui.player.rememberArtworkColors
 import com.music.bitchord.ui.components.CAP_BRIM_X
 import com.music.bitchord.ui.components.CAP_BRIM_Y
 import com.music.bitchord.ui.components.CAP_BRIM_WIDTH
@@ -230,9 +236,12 @@ fun HomeScreen(
     onSantaCapTap: (() -> Unit)? = null,
     /** Currently selected top tab: [HOME_TAB_FOR_YOU] or [HOME_TAB_EXPLORE]. */
     selectedHomeTab: Int = HOME_TAB_FOR_YOU,
-    /** Live playback position and duration in ms for the Player-style Jelajahi tab. */
+    /** Live playback position, duration, and lyrics for the Player-style Jelajahi tab. */
+    playbackPosition: PlaybackPosition? = null,
     playbackPositionMs: Long = 0L,
     playbackDurationMs: Long = 0L,
+    lyrics: List<LyricLine>? = null,
+    lyricsChecked: Boolean = false,
     onPlayPauseToggle: (() -> Unit)? = null,
     onSeekTo: ((Long) -> Unit)? = null,
 ) {
@@ -272,8 +281,11 @@ fun HomeScreen(
                 contentPadding = contentPadding,
                 currentSong = currentSong,
                 isPlaying = isPlaying,
+                playbackPosition = playbackPosition,
                 playbackPositionMs = playbackPositionMs,
                 playbackDurationMs = playbackDurationMs,
+                lyrics = lyrics,
+                lyricsChecked = lyricsChecked,
                 onItemClick = onItemClick,
                 onPlayPauseToggle = onPlayPauseToggle,
                 onSeekTo = onSeekTo,
@@ -522,6 +534,8 @@ private fun HomeTopTabPill(
 
 /**
  * Full-screen vertical swipeable Player-style discovery view for the Jelajahi tab.
+ * Reuses the real Player components: [MeshGradientBackground], [SyncedLyricsPanel],
+ * [ThinSlider], and [TransportRow], and auto-swipes to the next song when finished.
  */
 @Composable
 private fun ExploreVerticalFeed(
@@ -529,8 +543,11 @@ private fun ExploreVerticalFeed(
     contentPadding: PaddingValues,
     currentSong: Song?,
     isPlaying: Boolean,
+    playbackPosition: PlaybackPosition?,
     playbackPositionMs: Long,
     playbackDurationMs: Long,
+    lyrics: List<LyricLine>?,
+    lyricsChecked: Boolean,
     onItemClick: (ShelfItem, String) -> Unit,
     onPlayPauseToggle: (() -> Unit)?,
     onSeekTo: ((Long) -> Unit)?,
@@ -586,6 +603,7 @@ private fun ExploreVerticalFeed(
                     val latestEntries by rememberUpdatedState(trackEntries)
                     val latestOnItemClick by rememberUpdatedState(onItemClick)
                     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+                    val isCurrentTrack = trackEntries.map { it.first }.playingItemMatcher(currentSong)
 
                     // Trigger pagination when swiping near the bottom of loaded tracks.
                     LaunchedEffect(pagerState, loadingMore, trackEntries.size) {
@@ -608,7 +626,22 @@ private fun ExploreVerticalFeed(
                         }
                     }
 
-                    val isCurrentTrack = trackEntries.map { it.first }.playingItemMatcher(currentSong)
+                    // Auto-swipe to the next song when the current song reaches its end.
+                    var lastAutoAdvancedKey by rememberSaveable { mutableStateOf("") }
+                    LaunchedEffect(pagerState.settledPage, currentSong?.videoId, playbackPositionMs, playbackDurationMs, trackEntries.size) {
+                        val page = pagerState.settledPage
+                        val entry = trackEntries.getOrNull(page) ?: return@LaunchedEffect
+                        val videoId = entry.first.videoId ?: return@LaunchedEffect
+                        if (!isCurrentTrack(entry.first)) return@LaunchedEffect
+                        if (playbackDurationMs > 3_000L && playbackPositionMs >= playbackDurationMs - 1_000L) {
+                            val key = "$page:$videoId"
+                            if (lastAutoAdvancedKey != key && page < trackEntries.lastIndex) {
+                                lastAutoAdvancedKey = key
+                                pagerState.animateScrollToPage(page + 1)
+                            }
+                        }
+                    }
+
                     val swipeHint = stringResource(Res.string.explore_swipe_hint)
 
                     VerticalPager(
@@ -621,8 +654,11 @@ private fun ExploreVerticalFeed(
                             item = item,
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isPlaying,
+                            playbackPosition = playbackPosition,
                             positionMs = if (isCurrent) playbackPositionMs else 0L,
                             durationMs = if (isCurrent) playbackDurationMs else 0L,
+                            lyrics = if (isCurrent) lyrics else null,
+                            lyricsChecked = if (isCurrent) lyricsChecked else true,
                             canPrev = page > 0,
                             canNext = page < trackEntries.lastIndex,
                             showSwipeHint = page == 0 && trackEntries.size > 1,
@@ -661,8 +697,11 @@ private fun ExploreSongPage(
     item: ShelfItem,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    playbackPosition: PlaybackPosition?,
     positionMs: Long,
     durationMs: Long,
+    lyrics: List<LyricLine>?,
+    lyricsChecked: Boolean,
     canPrev: Boolean,
     canNext: Boolean,
     showSwipeHint: Boolean,
@@ -676,7 +715,9 @@ private fun ExploreSongPage(
     onMoreClick: (() -> Unit)?,
 ) {
     val artModel = item.thumbnailUrl.artworkAt(1080)
+    val trackKey = item.videoId ?: item.title
     val coverShape = RoundedCornerShape(16.dp)
+    val palette = rememberArtworkColors(artModel)
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val progress = if (dragging) {
@@ -688,48 +729,41 @@ private fun ExploreSongPage(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Full-bleed blurred atmospheric background matching the Player.
-        AsyncImage(
-            model = artModel,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(42.dp),
+        // 1. Exact real Player animated mesh gradient backdrop.
+        MeshGradientBackground(
+            palette = palette,
+            trackKey = trackKey,
+            modifier = Modifier.fillMaxSize(),
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.45f),
-                        0.45f to Color.Black.copy(alpha = 0.36f),
-                        0.82f to Color(0xFF0E0E10).copy(alpha = 0.78f),
-                        1.0f to Color(0xFF0E0E10).copy(alpha = 0.94f),
+                        0.0f to Color.Black.copy(alpha = 0.25f),
+                        0.55f to Color.Black.copy(alpha = 0.18f),
+                        1.0f to Color.Black.copy(alpha = 0.45f),
                     ),
                 ),
         )
 
-        // 2. Player-style vertical layout: artwork, title/artist, seek bar, transport controls.
+        // 2. Real Player vertical layout: cover art, synced lyrics right below cover,
+        //    title/artist, ThinSlider, and TransportRow.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = topPadding + 16.dp,
-                    bottom = bottomPadding + 12.dp,
+                    top = topPadding + 10.dp,
+                    bottom = bottomPadding + 8.dp,
                     start = 24.dp,
                     end = 24.dp,
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.weight(1f))
-
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .aspectRatio(1f)
-                    .shadow(28.dp, coverShape, clip = false)
+                    .size(216.dp)
+                    .shadow(24.dp, coverShape, clip = false)
                     .clip(coverShape)
                     .background(Color.White.copy(alpha = 0.08f))
                     .thumbnailBorder(coverShape)
@@ -743,7 +777,30 @@ private fun ExploreSongPage(
                 )
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(12.dp))
+
+            // Real Player synced lyrics directly below the cover.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isCurrent && playbackPosition != null) {
+                    SyncedLyricsPanel(
+                        lines = lyrics.orEmpty(),
+                        trackKey = trackKey,
+                        position = playbackPosition,
+                        looking = !lyricsChecked && lyrics == null,
+                        isPlaying = isPlaying,
+                        onSeekToLine = { targetMs -> onSeekTo?.invoke(targetMs) },
+                        centerFocus = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
 
             // Song Title + Artist + More menu button.
             Row(
@@ -755,8 +812,8 @@ private fun ExploreSongPage(
                         text = item.title,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            lineHeight = 28.sp,
+                            fontSize = 21.sp,
+                            lineHeight = 26.sp,
                         ),
                         color = Color.White,
                         maxLines = 1,
@@ -767,7 +824,7 @@ private fun ExploreSongPage(
                         text = item.subtitle,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Normal,
-                            fontSize = 16.sp,
+                            fontSize = 15.sp,
                         ),
                         color = Color.White.copy(alpha = 0.72f),
                         maxLines = 1,
@@ -785,14 +842,16 @@ private fun ExploreSongPage(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Interactive progress slider + timestamps.
-            Slider(
+            // Exact real Player ThinSlider scrubber + timestamps.
+            ThinSlider(
                 value = progress,
                 onValueChange = { value ->
-                    dragging = true
-                    dragFraction = value
+                    if (isCurrent && durationMs > 0L && onSeekTo != null) {
+                        dragging = true
+                        dragFraction = value
+                    }
                 },
                 onValueChangeFinished = {
                     if (isCurrent && durationMs > 0L && onSeekTo != null) {
@@ -800,15 +859,6 @@ private fun ExploreSongPage(
                     }
                     dragging = false
                 },
-                enabled = isCurrent && durationMs > 0L && onSeekTo != null,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                    disabledThumbColor = Color.White.copy(alpha = 0.4f),
-                    disabledActiveTrackColor = Color.White.copy(alpha = 0.4f),
-                    disabledInactiveTrackColor = Color.White.copy(alpha = 0.18f),
-                ),
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(
@@ -827,59 +877,25 @@ private fun ExploreSongPage(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
-            // Transport controls: Previous / Play-Pause / Next.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onPrev,
-                    enabled = canPrev,
-                    modifier = Modifier.size(56.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = null,
-                        tint = if (canPrev) Color.White else Color.White.copy(alpha = 0.3f),
-                        modifier = Modifier.size(40.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onPlayPause,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f)),
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(42.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onNext,
-                    enabled = canNext,
-                    modifier = Modifier.size(56.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = null,
-                        tint = if (canNext) Color.White else Color.White.copy(alpha = 0.3f),
-                        modifier = Modifier.size(40.dp),
-                    )
-                }
-            }
+            // Exact real Player TransportRow (Previous / Play-Pause / Next).
+            TransportRow(
+                isPlaying = isPlaying,
+                isLoading = false,
+                previousEnabled = canPrev,
+                nextEnabled = canNext,
+                onPrevious = onPrev,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                compact = true,
+            )
 
             if (showSwipeHint) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
