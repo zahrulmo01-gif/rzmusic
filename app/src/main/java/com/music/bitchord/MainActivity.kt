@@ -3776,6 +3776,11 @@ private fun BitChordApp(
                                     playbackDurationMs = player.durationMs,
                                     lyrics = lyrics,
                                     lyricsChecked = lyricsChecked,
+                                    isCurrentLiked = player.song?.let { likeStatusOf(it) == LikeStatus.LIKE } ?: false,
+                                    onToggleLike = { item ->
+                                        val target = player.song?.takeIf { it.videoId == item.videoId } ?: shelfSong(item)
+                                        if (target != null) toggleLikeOf(target)
+                                    },
                                     onPlayPauseToggle = { togglePlayPause() },
                                     onSeekTo = { controller?.seekTo(it) },
                                     onTopPickLongPress = { pick ->

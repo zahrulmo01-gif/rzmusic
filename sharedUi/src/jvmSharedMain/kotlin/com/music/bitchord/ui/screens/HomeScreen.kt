@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,9 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -84,14 +88,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cached
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Storage
 import com.music.bitchord.ui.icons.BitChordIcons
 import coil3.compose.AsyncImage
@@ -242,6 +251,8 @@ fun HomeScreen(
     playbackDurationMs: Long = 0L,
     lyrics: List<LyricLine>? = null,
     lyricsChecked: Boolean = false,
+    isCurrentLiked: Boolean = false,
+    onToggleLike: ((ShelfItem) -> Unit)? = null,
     onPlayPauseToggle: (() -> Unit)? = null,
     onSeekTo: ((Long) -> Unit)? = null,
 ) {
@@ -548,6 +559,8 @@ private fun ExploreVerticalFeed(
     playbackDurationMs: Long,
     lyrics: List<LyricLine>?,
     lyricsChecked: Boolean,
+    isCurrentLiked: Boolean,
+    onToggleLike: ((ShelfItem) -> Unit)?,
     onItemClick: (ShelfItem, String) -> Unit,
     onPlayPauseToggle: (() -> Unit)?,
     onSeekTo: ((Long) -> Unit)?,
@@ -556,6 +569,8 @@ private fun ExploreVerticalFeed(
     onLoadMore: (() -> Unit)?,
     loadingMore: Boolean,
 ) {
+    var showFullLyrics by rememberSaveable { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -654,6 +669,7 @@ private fun ExploreVerticalFeed(
                             item = item,
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isPlaying,
+                            isLiked = isCurrent && isCurrentLiked,
                             playbackPosition = playbackPosition,
                             positionMs = if (isCurrent) playbackPositionMs else 0L,
                             durationMs = if (isCurrent) playbackDurationMs else 0L,
@@ -665,6 +681,8 @@ private fun ExploreVerticalFeed(
                             swipeHintText = swipeHint,
                             topPadding = contentPadding.calculateTopPadding(),
                             bottomPadding = contentPadding.calculateBottomPadding(),
+                            onToggleLike = onToggleLike?.let { handler -> { handler(item) } },
+                            onOpenFullLyrics = { showFullLyrics = true },
                             onPlayPause = {
                                 if (isCurrent && onPlayPauseToggle != null) {
                                     onPlayPauseToggle()
@@ -686,6 +704,82 @@ private fun ExploreVerticalFeed(
                             onMoreClick = onItemLongPress?.let { handler -> { handler(item) } },
                         )
                     }
+
+                    // Full-screen synced lyrics overlay opened when tapping the 2-line preview.
+                    val activeEntry = trackEntries.getOrNull(pagerState.settledPage)
+                    if (showFullLyrics && activeEntry != null && playbackPosition != null) {
+                        val activeItem = activeEntry.first
+                        val activeKey = activeItem.videoId ?: activeItem.title
+                        val activePalette = rememberArtworkColors(activeItem.thumbnailUrl.artworkAt(1080))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF0E0E10)),
+                        ) {
+                            MeshGradientBackground(
+                                palette = activePalette,
+                                trackKey = activeKey,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.42f)),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        top = contentPadding.calculateTopPadding() + 4.dp,
+                                        bottom = contentPadding.calculateBottomPadding() + 12.dp,
+                                        start = 20.dp,
+                                        end = 20.dp,
+                                    ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = activeItem.title,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = activeItem.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.7f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(onClick = { showFullLyrics = false }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                SyncedLyricsPanel(
+                                    lines = lyrics.orEmpty(),
+                                    trackKey = activeKey,
+                                    position = playbackPosition,
+                                    looking = !lyricsChecked && lyrics == null,
+                                    isPlaying = isPlaying,
+                                    onSeekToLine = { targetMs -> onSeekTo?.invoke(targetMs) },
+                                    centerFocus = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -697,6 +791,7 @@ private fun ExploreSongPage(
     item: ShelfItem,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    isLiked: Boolean,
     playbackPosition: PlaybackPosition?,
     positionMs: Long,
     durationMs: Long,
@@ -708,6 +803,8 @@ private fun ExploreSongPage(
     swipeHintText: String,
     topPadding: Dp,
     bottomPadding: Dp,
+    onToggleLike: (() -> Unit)?,
+    onOpenFullLyrics: () -> Unit,
     onPlayPause: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
@@ -716,16 +813,26 @@ private fun ExploreSongPage(
 ) {
     val artModel = item.thumbnailUrl.artworkAt(1080)
     val trackKey = item.videoId ?: item.title
-    val coverShape = RoundedCornerShape(16.dp)
     val palette = rememberArtworkColors(artModel)
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    val shownPositionMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else positionMs
     val progress = if (dragging) {
         dragFraction
     } else if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
+    }
+
+    // Current synced lyric line for the compact 2-line preview.
+    val currentLyricText = remember(lyrics, positionMs, isCurrent) {
+        if (!isCurrent || lyrics.isNullOrEmpty()) {
+            null
+        } else {
+            val active = lyrics.lastOrNull { it.timeMs <= positionMs } ?: lyrics.first()
+            active.text.takeIf { it.isNotBlank() }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -735,74 +842,59 @@ private fun ExploreSongPage(
             trackKey = trackKey,
             modifier = Modifier.fillMaxSize(),
         )
+
+        // 2. Full-bleed top artwork seamlessly fading into the mesh gradient (like Photo 1).
+        AsyncImage(
+            model = artModel,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.64f)
+                .align(Alignment.TopCenter)
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Black,
+                            0.58f to Color.Black,
+                            0.84f to Color.Black.copy(alpha = 0.35f),
+                            1.0f to Color.Transparent,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+                .clickable(onClick = onPlayPause),
+        )
+
+        // Subtle dark lower tint for crisp white text over bright palettes.
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .fillMaxHeight(0.50f)
+                .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.25f),
-                        0.55f to Color.Black.copy(alpha = 0.18f),
-                        1.0f to Color.Black.copy(alpha = 0.45f),
+                        0.0f to Color.Transparent,
+                        0.38f to Color.Black.copy(alpha = 0.28f),
+                        1.0f to Color.Black.copy(alpha = 0.56f),
                     ),
                 ),
         )
 
-        // 2. Real Player vertical layout: cover art, synced lyrics right below cover,
-        //    title/artist, ThinSlider, and TransportRow.
+        // 3. Bottom controls layout matching Photo 1.
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .padding(
-                    top = topPadding + 10.dp,
-                    bottom = bottomPadding + 8.dp,
                     start = 24.dp,
                     end = 24.dp,
+                    bottom = bottomPadding + 8.dp,
                 ),
-            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(216.dp)
-                    .shadow(24.dp, coverShape, clip = false)
-                    .clip(coverShape)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .thumbnailBorder(coverShape)
-                    .clickable(onClick = onPlayPause),
-            ) {
-                AsyncImage(
-                    model = artModel,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Real Player synced lyrics directly below the cover.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isCurrent && playbackPosition != null) {
-                    SyncedLyricsPanel(
-                        lines = lyrics.orEmpty(),
-                        trackKey = trackKey,
-                        position = playbackPosition,
-                        looking = !lyricsChecked && lyrics == null,
-                        isPlaying = isPlaying,
-                        onSeekToLine = { targetMs -> onSeekTo?.invoke(targetMs) },
-                        centerFocus = true,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            // Song Title + Artist + More menu button.
+            // Song Title + Artist on left, Star + Horizontal 3-dot menu on right.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -812,8 +904,8 @@ private fun ExploreSongPage(
                         text = item.title,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 21.sp,
-                            lineHeight = 26.sp,
+                            fontSize = 22.sp,
+                            lineHeight = 27.sp,
                         ),
                         color = Color.White,
                         maxLines = 1,
@@ -824,27 +916,71 @@ private fun ExploreSongPage(
                         text = item.subtitle,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Normal,
-                            fontSize = 15.sp,
+                            fontSize = 16.sp,
                         ),
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = Color.White.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (onToggleLike != null) {
+                    IconButton(onClick = onToggleLike) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            contentDescription = null,
+                            tint = if (isLiked) Color.White else Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
                 if (onMoreClick != null) {
                     IconButton(onClick = onMoreClick) {
                         Icon(
-                            imageVector = Icons.Rounded.MoreVert,
+                            imageVector = Icons.Rounded.MoreHoriz,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.9f),
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            // Compact 2-line synced lyric preview (tap to open full lyrics).
+            if (isCurrent && currentLyricText != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenFullLyrics)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = currentLyricText,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(14.dp))
+            }
 
-            // Exact real Player ThinSlider scrubber + timestamps.
+            // Exact real Player ThinSlider scrubber + elapsed / remaining timestamps.
             ThinSlider(
                 value = progress,
                 onValueChange = { value ->
@@ -866,18 +1002,22 @@ private fun ExploreSongPage(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = formatExploreTime(if (dragging) (dragFraction * durationMs).toLong() else positionMs),
+                    text = formatExploreTime(shownPositionMs),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = Color.White.copy(alpha = 0.72f),
                 )
                 Text(
-                    text = if (durationMs > 0L) formatExploreTime(durationMs) else "--:--",
+                    text = if (durationMs > 0L) {
+                        "-" + formatExploreTime((durationMs - shownPositionMs).coerceAtLeast(0L))
+                    } else {
+                        "--:--"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = Color.White.copy(alpha = 0.72f),
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
 
             // Exact real Player TransportRow (Previous / Play-Pause / Next).
             TransportRow(
@@ -895,7 +1035,7 @@ private fun ExploreSongPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 6.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
