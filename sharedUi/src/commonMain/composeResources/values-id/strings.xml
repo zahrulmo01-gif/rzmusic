@@ -236,8 +236,9 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d item</item>
     </plurals>
-    <string name="home_tab_home">Beranda</string>
-    <string name="home_tab_recommendations">Rekomendasi</string>
+    <string name="home_tab_home">Untuk kamu</string>
+    <string name="home_tab_recommendations">Jelajahi</string>
     <string name="recommendations_tracks_title">Direkomendasikan untukmu</string>
     <string name="recommendations_empty">Belum ada rekomendasi saat ini.</string>
+    <string name="explore_swipe_hint">Geser ke atas untuk lagu berikutnya</string>
 </resources>

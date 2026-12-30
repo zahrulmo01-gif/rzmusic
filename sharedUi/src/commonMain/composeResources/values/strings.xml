@@ -334,8 +334,9 @@
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>
     </plurals>
-    <string name="home_tab_home">Home</string>
-    <string name="home_tab_recommendations">Recommendations</string>
+    <string name="home_tab_home">For you</string>
+    <string name="home_tab_recommendations">Explore</string>
     <string name="recommendations_tracks_title">Recommended for you</string>
     <string name="recommendations_empty">No recommendations available yet.</string>
+    <string name="explore_swipe_hint">Swipe up for next song</string>
 </resources>

@@ -34,18 +34,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.music.bitchord.ui.haptics.HapticsSettings
-import com.music.bitchord.ui.components.PillSegmentedControl
 import com.music.bitchord.ui.components.ShelfRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
@@ -63,10 +65,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -75,8 +81,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Storage
 import com.music.bitchord.ui.icons.BitChordIcons
 import coil3.compose.AsyncImage
@@ -228,171 +237,192 @@ fun HomeScreen(
     // (see [SpeedDialShelf]); off leaves the shelf as the feed's other rows are.
     val speedDialOn by SpeedDialSetting.enabled.collectAsState()
     val chipFeed = selectedChip != null
-    // Two top tabs on Home: 0 = Beranda (Home), 1 = Rekomendasi (Recommendations).
-    var selectedHomeTab by rememberSaveable { mutableIntStateOf(HOME_TAB_HOME) }
-    val recommendationsListState = rememberLazyListState()
-    val activeListState = if (selectedHomeTab == HOME_TAB_RECOMMENDATIONS) recommendationsListState else listState
-    val homeTabLabel = stringResource(Res.string.home_tab_home)
-    val recommendationsTabLabel = stringResource(Res.string.home_tab_recommendations)
-    val tabLabels = remember(homeTabLabel, recommendationsTabLabel) {
-        listOf(homeTabLabel, recommendationsTabLabel)
-    }
+    // Two top tabs: 0 = Untuk kamu (normal Home), 1 = Jelajahi (JOOX-style vertical pager).
+    var selectedHomeTab by rememberSaveable { mutableIntStateOf(HOME_TAB_FOR_YOU) }
+    val forYouTabLabel = stringResource(Res.string.home_tab_home)
+    val exploreTabLabel = stringResource(Res.string.home_tab_recommendations)
     // Find Your Mood's order: shuffled anew on each launch and each pull to
     // refresh, held still while the page is scrolled or left and come back to.
     var moodSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
     LaunchedEffect(refreshing) { if (refreshing) moodSeed = Random.nextInt() }
     // Top Picks' pictures and motion wait for the feed — see LocalArtworkImages.
     val feedReady = state !is UiState.Loading
+    val headerTopPadding = if (title != null) {
+        (contentPadding.calculateTopPadding() - HOME_TITLE_LIFT).coerceAtLeast(0.dp)
+    } else {
+        contentPadding.calculateTopPadding()
+    }
     CompositionLocalProvider(
         LocalArtworkMotion provides (artworkMotion && feedReady),
         LocalArtworkImages provides feedReady,
     ) {
     // The loops also hold still while the feed is being scrolled — see
     // LocalArtworkScrolling for why that is asked rather than provided.
-    PausedWhileScrolling(activeListState) {
+    PausedWhileScrolling(listState) {
 
-    Box(modifier) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    top = if (title != null) {
-                        (contentPadding.calculateTopPadding() - HOME_TITLE_LIFT).coerceAtLeast(0.dp)
-                    } else {
-                        contentPadding.calculateTopPadding()
-                    },
-                ),
-        ) {
-            if (title != null) {
-                HomeTitle(title, replayYear, onSantaCapTap = capTap)
-            }
-            PillSegmentedControl(
-                options = tabLabels,
-                selectedIndex = selectedHomeTab,
-                onSelect = { selectedHomeTab = it },
-                modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 10.dp),
+    Box(modifier.fillMaxSize()) {
+        if (selectedHomeTab == HOME_TAB_EXPLORE) {
+            ExploreVerticalFeed(
+                state = state,
+                contentPadding = contentPadding,
+                currentSong = currentSong,
+                isPlaying = isPlaying,
+                onItemClick = onItemClick,
+                onItemLongPress = onItemLongPress,
+                onRetry = onRetry,
+                onLoadMore = onLoadMore,
+                loadingMore = loadingMore,
             )
-        }
-        PullToRefresh(
-            refreshing = refreshing,
-            onRefresh = onRefresh,
-            state = pullState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-        ) {
-            LazyColumn(
-                state = activeListState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
-            ) {
-                if (selectedHomeTab == HOME_TAB_RECOMMENDATIONS) {
-                    recommendationsRows(
-                        state = state,
-                        topPicks = topPicks,
-                        topPicksLoading = topPicksLoading,
-                        listenerName = listenerName,
-                        onTopPickClick = onTopPickClick,
-                        onTopPickLongPress = onTopPickLongPress,
-                        onItemClick = onItemClick,
-                        onItemLongPress = onItemLongPress,
-                        onRetry = onRetry,
-                        currentSong = currentSong,
-                        isPlaying = isPlaying,
-                        loadingMore = loadingMore,
-                    )
-                } else {
-                    if (!signedIn && onSignIn != null) {
-                        item {
-                            // Read in this item, so a scroll starting or ending
-                            // recomposes the banner alone.
-                            SignInBanner(
-                                onSignIn = onSignIn,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                                motion = LocalArtworkMotion.current && !listState.isScrollInProgress,
-                            )
-                        }
-                    }
-                    if (onChipSelect != null && chips.isNotEmpty()) {
-                        item(key = "home-chips") {
-                            HomeChipRow(chips, selectedChip, onChipSelect)
-                        }
-                    }
-                    // Speed dial leads Home once the feed lands (see
-                    // [withSpeedDialLeading]), so its grid holds that place meanwhile.
-                    if (state is UiState.Loading && speedDialOn && !chipFeed) {
-                        speedDialSkeleton()
-                    }
-                    // Top Picks can paint before the feed lands. Once it has, every
-                    // row — Top Picks, moods and shelves alike — is drawn in the
-                    // listener's own order by [homeRows].
-                    if (state !is UiState.Success && onTopPickClick != null && !chipFeed &&
-                        homeLayout.isVisible(HomeLayout.TOP_PICKS)
+            // Subtle top scrim so floating tabs stay crisp over any album artwork.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(headerTopPadding + 72.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.62f),
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+            HomeTopTabBar(
+                forYouLabel = forYouTabLabel,
+                exploreLabel = exploreTabLabel,
+                selectedTab = selectedHomeTab,
+                onSelectTab = { selectedHomeTab = it },
+                overDarkBackdrop = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(top = headerTopPadding + 4.dp, start = PAGE_GUTTER, end = PAGE_GUTTER),
+            )
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                HomeTopTabBar(
+                    forYouLabel = forYouTabLabel,
+                    exploreLabel = exploreTabLabel,
+                    selectedTab = selectedHomeTab,
+                    onSelectTab = { selectedHomeTab = it },
+                    overDarkBackdrop = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            top = headerTopPadding + 4.dp,
+                            start = PAGE_GUTTER,
+                            end = PAGE_GUTTER,
+                            bottom = 6.dp,
+                        ),
+                )
+                PullToRefresh(
+                    refreshing = refreshing,
+                    onRefresh = onRefresh,
+                    state = pullState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
                     ) {
-                        when {
-                            !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
-                                TopPicksShelf(
-                                    picks = topPicks,
-                                    listenerName = listenerName,
-                                    onClick = onTopPickClick,
-                                    onLongPress = onTopPickLongPress,
+                        if (title != null) {
+                            item { HomeTitle(title, replayYear, onSantaCapTap = capTap) }
+                        }
+                        if (!signedIn && onSignIn != null) {
+                            item {
+                                // Read in this item, so a scroll starting or ending
+                                // recomposes the banner alone.
+                                SignInBanner(
+                                    onSignIn = onSignIn,
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                    motion = LocalArtworkMotion.current && !listState.isScrollInProgress,
                                 )
                             }
-                            topPicks == null && topPicksLoading -> topPicksSkeleton()
                         }
-                    }
-                    when (state) {
-                        is UiState.Loading -> {
-                            if (recentlyPlayedLoading && !chipFeed) {
-                                recentlyPlayedSkeleton()
+                        if (onChipSelect != null && chips.isNotEmpty()) {
+                            item(key = "home-chips") {
+                                HomeChipRow(chips, selectedChip, onChipSelect)
                             }
-                            feedSkeleton()
                         }
-                        is UiState.Error -> item {
-                            MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
+                        // Speed dial leads Home once the feed lands (see
+                        // [withSpeedDialLeading]), so its grid holds that place meanwhile.
+                        if (state is UiState.Loading && speedDialOn && !chipFeed) {
+                            speedDialSkeleton()
                         }
-                        is UiState.Success -> {
-                            if (recentlyPlayedLoading && !chipFeed) {
-                                recentlyPlayedSkeleton()
+                        // Top Picks can paint before the feed lands. Once it has, every
+                        // row — Top Picks, moods and shelves alike — is drawn in the
+                        // listener's own order by [homeRows].
+                        if (state !is UiState.Success && onTopPickClick != null && !chipFeed &&
+                            homeLayout.isVisible(HomeLayout.TOP_PICKS)
+                        ) {
+                            when {
+                                !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
+                                    TopPicksShelf(
+                                        picks = topPicks,
+                                        listenerName = listenerName,
+                                        onClick = onTopPickClick,
+                                        onLongPress = onTopPickLongPress,
+                                    )
+                                }
+                                topPicks == null && topPicksLoading -> topPicksSkeleton()
                             }
-                            if (chipFeed && state.data.isEmpty()) {
-                                item { MessageState(stringResource(Res.string.home_chip_empty)) }
+                        }
+                        when (state) {
+                            is UiState.Loading -> {
+                                if (recentlyPlayedLoading && !chipFeed) {
+                                    recentlyPlayedSkeleton()
+                                }
+                                feedSkeleton()
                             }
-                            // A chip's feed is YouTube's category page: the page's own
-                            // rows step aside, and the listener's Home order is not
-                            // imposed on shelves it was never arranged for.
-                            homeRows(
-                                shelves = state.data,
-                                layout = if (chipFeed) HomeLayout.Default else homeLayout,
-                                topPicks = topPicks,
-                                topPicksLoading = topPicksLoading,
-                                listenerName = listenerName,
-                                onTopPickClick = onTopPickClick.takeUnless { chipFeed },
-                                onTopPickLongPress = onTopPickLongPress,
-                                onMoodClick = onMoodClick.takeUnless { chipFeed },
-                                onMoodsShowAll = onMoodsShowAll,
-                                moodSeed = moodSeed,
-                                onItemClick = onItemClick,
-                                onItemLongPress = onItemLongPress,
-                                currentSong = currentSong,
-                                isPlaying = isPlaying,
-                                // A chip's feed is YouTube's page, not the listener's Home.
-                                speedDialGrid = speedDialOn && !chipFeed,
-                            )
-                            if (loadingMore) feedMoreSkeleton()
+                            is UiState.Error -> item {
+                                MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
+                            }
+                            is UiState.Success -> {
+                                if (recentlyPlayedLoading && !chipFeed) {
+                                    recentlyPlayedSkeleton()
+                                }
+                                if (chipFeed && state.data.isEmpty()) {
+                                    item { MessageState(stringResource(Res.string.home_chip_empty)) }
+                                }
+                                // A chip's feed is YouTube's category page: the page's own
+                                // rows step aside, and the listener's Home order is not
+                                // imposed on shelves it was never arranged for.
+                                homeRows(
+                                    shelves = state.data,
+                                    layout = if (chipFeed) HomeLayout.Default else homeLayout,
+                                    topPicks = topPicks,
+                                    topPicksLoading = topPicksLoading,
+                                    listenerName = listenerName,
+                                    onTopPickClick = onTopPickClick.takeUnless { chipFeed },
+                                    onTopPickLongPress = onTopPickLongPress,
+                                    onMoodClick = onMoodClick.takeUnless { chipFeed },
+                                    onMoodsShowAll = onMoodsShowAll,
+                                    moodSeed = moodSeed,
+                                    onItemClick = onItemClick,
+                                    onItemLongPress = onItemLongPress,
+                                    currentSong = currentSong,
+                                    isPlaying = isPlaying,
+                                    // A chip's feed is YouTube's page, not the listener's Home.
+                                    speedDialGrid = speedDialOn && !chipFeed,
+                                )
+                                if (loadingMore) feedMoreSkeleton()
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    // Over the feed; draws only, so taps and scrolls pass through it.
-    Snowfall(snowBurst)
-    }
-
-    }
+        // Over the feed; draws only, so taps and scrolls pass through it.
+        Snowfall(snowBurst)
     }
 
-    if (onLoadMore != null && state is UiState.Success) {
+    }
+    }
+
+    if (selectedHomeTab == HOME_TAB_FOR_YOU && onLoadMore != null && state is UiState.Success) {
         val loadMore by rememberUpdatedState(onLoadMore)
         // Re-checked on every layout change, rather than on the rising edge of
         // "the tail is in view". A page that appends only a shelf or two leaves
@@ -401,9 +431,9 @@ fun HomeScreen(
         // skeleton and no request in flight to explain it. Restarting on
         // [loadingMore] re-checks the moment a page settles, so the next one is
         // asked for while the tail is still on screen to show it loading.
-        LaunchedEffect(activeListState, loadingMore) {
+        LaunchedEffect(listState, loadingMore) {
             snapshotFlow {
-                val layout = activeListState.layoutInfo
+                val layout = listState.layoutInfo
                 (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
             }.collect { (lastVisible, total) ->
                 if (!loadingMore && total > 0 && lastVisible >= total - 3) loadMore()
@@ -412,109 +442,423 @@ fun HomeScreen(
     }
 }
 
-private const val HOME_TAB_HOME = 0
-private const val HOME_TAB_RECOMMENDATIONS = 1
+private const val HOME_TAB_FOR_YOU = 0
+private const val HOME_TAB_EXPLORE = 1
 
 /**
- * Scrollable Recommendations tab content: Top Picks at the top, followed by a
- * vertical scrollable list of recommended tracks and any remaining collection shelves.
+ * Minimal top header with two tabs only: "Untuk kamu" and "Jelajahi".
+ * The active tab renders as a solid white pill with dark bold text, matching
+ * the JOOX-style discovery header.
  */
-private fun LazyListScope.recommendationsRows(
+@Composable
+private fun HomeTopTabBar(
+    forYouLabel: String,
+    exploreLabel: String,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    overDarkBackdrop: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HomeTopTabPill(
+            label = forYouLabel,
+            selected = selectedTab == HOME_TAB_FOR_YOU,
+            overDarkBackdrop = overDarkBackdrop,
+            onClick = {
+                if (selectedTab != HOME_TAB_FOR_YOU) {
+                    if (HapticsSettings.enabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onSelectTab(HOME_TAB_FOR_YOU)
+                }
+            },
+        )
+        HomeTopTabPill(
+            label = exploreLabel,
+            selected = selectedTab == HOME_TAB_EXPLORE,
+            overDarkBackdrop = overDarkBackdrop,
+            onClick = {
+                if (selectedTab != HOME_TAB_EXPLORE) {
+                    if (HapticsSettings.enabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onSelectTab(HOME_TAB_EXPLORE)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HomeTopTabPill(
+    label: String,
+    selected: Boolean,
+    overDarkBackdrop: Boolean,
+    onClick: () -> Unit,
+) {
+    val activeBg = if (overDarkBackdrop) Color.White else MaterialTheme.colorScheme.onSurface
+    val activeFg = if (overDarkBackdrop) Color(0xFF141414) else MaterialTheme.colorScheme.surface
+    val inactiveFg = if (overDarkBackdrop) {
+        Color.White.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+    }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) activeBg else Color.Transparent,
+        label = "homeTabBg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (selected) activeFg else inactiveFg,
+        label = "homeTabFg",
+    )
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 14.sp,
+            ),
+            color = fgColor,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Full-screen vertical swipeable discovery player (JOOX-style) for the Jelajahi tab.
+ */
+@Composable
+private fun ExploreVerticalFeed(
     state: UiState<List<HomeShelf>>,
-    topPicks: List<TopPick>?,
-    topPicksLoading: Boolean,
-    listenerName: String?,
-    onTopPickClick: ((TopPick, String) -> Unit)?,
-    onTopPickLongPress: ((TopPick) -> Unit)?,
+    contentPadding: PaddingValues,
+    currentSong: Song?,
+    isPlaying: Boolean,
     onItemClick: (ShelfItem, String) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)?,
     onRetry: () -> Unit,
-    currentSong: Song?,
-    isPlaying: Boolean,
+    onLoadMore: (() -> Unit)?,
     loadingMore: Boolean,
 ) {
-    if (onTopPickClick != null) {
-        when {
-            !topPicks.isNullOrEmpty() -> item(key = "rec-top-picks") {
-                TopPicksShelf(
-                    picks = topPicks,
-                    listenerName = listenerName,
-                    onClick = onTopPickClick,
-                    onLongPress = onTopPickLongPress,
-                )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0E0E10)),
+    ) {
+        when (state) {
+            is UiState.Loading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = Color.White.copy(alpha = 0.85f))
             }
-            topPicks == null && topPicksLoading -> topPicksSkeleton()
-        }
-    }
-
-    when (state) {
-        is UiState.Loading -> feedSkeleton()
-        is UiState.Error -> item(key = "rec-error") {
-            MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
-        }
-        is UiState.Success -> {
-            val trackEntries = buildList {
-                val seen = HashSet<String>()
-                state.data.forEach { shelf ->
-                    shelf.items.forEach { item ->
-                        val videoId = item.videoId
-                        if (videoId != null && seen.add(videoId)) {
-                            add(item to shelf.title)
+            is UiState.Error -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding()),
+                contentAlignment = Alignment.Center,
+            ) {
+                MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
+            }
+            is UiState.Success -> {
+                val trackEntries = remember(state.data) {
+                    buildList {
+                        val seen = HashSet<String>()
+                        state.data.forEach { shelf ->
+                            shelf.items.forEach { item ->
+                                val videoId = item.videoId
+                                if (videoId != null && seen.add(videoId)) {
+                                    add(item to shelf.title)
+                                }
+                            }
                         }
                     }
                 }
-            }
-            val collectionShelves = state.data.mapNotNull { shelf ->
-                val collections = shelf.items.filter { it.videoId == null && it.browseId != null }
-                if (collections.isNotEmpty()) shelf.copy(items = collections) else null
-            }
+                if (trackEntries.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MessageState(stringResource(Res.string.recommendations_empty))
+                    }
+                } else {
+                    val pagerState = rememberPagerState(pageCount = { trackEntries.size })
+                    val latestEntries by rememberUpdatedState(trackEntries)
+                    val latestOnItemClick by rememberUpdatedState(onItemClick)
+                    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
 
-            if (trackEntries.isEmpty() && collectionShelves.isEmpty() && topPicks.isNullOrEmpty()) {
-                item(key = "rec-empty") {
-                    MessageState(stringResource(Res.string.recommendations_empty))
-                }
-            }
+                    // Trigger pagination when swiping near the bottom of loaded tracks.
+                    LaunchedEffect(pagerState, loadingMore, trackEntries.size) {
+                        snapshotFlow { pagerState.currentPage }.collect { page ->
+                            if (!loadingMore && page >= trackEntries.size - 3) {
+                                latestOnLoadMore?.invoke()
+                            }
+                        }
+                    }
 
-            if (trackEntries.isNotEmpty()) {
-                item(key = "rec-tracks-header") {
-                    SectionHeader(title = stringResource(Res.string.recommendations_tracks_title))
-                }
-                val isCurrentTrack = trackEntries.map { it.first }.playingItemMatcher(currentSong)
-                items(
-                    count = trackEntries.size,
-                    key = { index -> "rec-track-${index}-${trackEntries[index].first.videoId}" },
-                ) { index ->
-                    val (item, shelfTitle) = trackEntries[index]
-                    Box(Modifier.padding(horizontal = PAGE_GUTTER)) {
-                        CompactTrackRow(
-                            title = item.title,
-                            subtitle = item.subtitle,
-                            thumbnailUrl = item.thumbnailUrl,
-                            onClick = { onItemClick(item, shelfTitle) },
-                            onLongPress = onItemLongPress?.let { handler -> { handler(item) } },
+                    // Auto-play the new song when the user swipes to another card.
+                    var lastSettledPage by rememberSaveable { mutableIntStateOf(pagerState.settledPage) }
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.settledPage }.collect { settled ->
+                            if (settled != lastSettledPage) {
+                                lastSettledPage = settled
+                                val entry = latestEntries.getOrNull(settled) ?: return@collect
+                                latestOnItemClick(entry.first, entry.second)
+                            }
+                        }
+                    }
+
+                    val isCurrentTrack = trackEntries.map { it.first }.playingItemMatcher(currentSong)
+                    val swipeHint = stringResource(Res.string.explore_swipe_hint)
+
+                    VerticalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { page ->
+                        val (item, shelfTitle) = trackEntries[page]
+                        ExploreSongPage(
+                            item = item,
+                            shelfTitle = shelfTitle,
                             isCurrent = isCurrentTrack(item),
                             isPlaying = isPlaying,
-                            isVideo = item.isVideo,
+                            showSwipeHint = page == 0 && trackEntries.size > 1,
+                            swipeHintText = swipeHint,
+                            bottomPadding = contentPadding.calculateBottomPadding(),
+                            onPlayClick = { onItemClick(item, shelfTitle) },
+                            onMoreClick = onItemLongPress?.let { handler -> { handler(item) } },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreSongPage(
+    item: ShelfItem,
+    shelfTitle: String,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    showSwipeHint: Boolean,
+    swipeHintText: String,
+    bottomPadding: Dp,
+    onPlayClick: () -> Unit,
+    onMoreClick: (() -> Unit)?,
+) {
+    val artModel = item.thumbnailUrl.artworkAt(1080)
+    val coverShape = RoundedCornerShape(20.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(onClick = onPlayClick),
+    ) {
+        // 1. Full-bleed blurred atmospheric background.
+        AsyncImage(
+            model = artModel,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(28.dp),
+        )
+
+        // 2. Soft dark scrim gradient for rich contrast like JOOX.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.35f),
+                        0.45f to Color.Black.copy(alpha = 0.28f),
+                        0.72f to Color.Black.copy(alpha = 0.72f),
+                        1.0f to Color(0xFF0E0E10).copy(alpha = 0.96f),
+                    ),
+                ),
+        )
+
+        // 3. Sharp centered album artwork card.
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = bottomPadding * 0.45f)
+                .size(224.dp)
+                .shadow(24.dp, coverShape, clip = false)
+                .clip(coverShape)
+                .background(Color.White.copy(alpha = 0.08f))
+                .thumbnailBorder(coverShape),
+        ) {
+            AsyncImage(
+                model = artModel,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isCurrent && isPlaying) {
+                SearchPlayingBars(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp),
+                )
+            }
+        }
+
+        // 4. Bottom song metadata & controls overlay (positioned above floating bottom bar).
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(
+                    start = PAGE_GUTTER,
+                    end = PAGE_GUTTER,
+                    bottom = bottomPadding + 12.dp,
+                ),
+        ) {
+            if (shelfTitle.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 12.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = shelfTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        lineHeight = 28.sp,
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onPlayClick) {
+                    Icon(
+                        imageVector = if (isCurrent && isPlaying) {
+                            Icons.Rounded.Pause
+                        } else {
+                            Icons.Rounded.PlayArrow
+                        },
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                if (onMoreClick != null) {
+                    IconButton(onClick = onMoreClick) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.86f),
                         )
                     }
                 }
             }
 
-            collectionShelves.forEachIndexed { index, shelf ->
-                item(key = "rec-shelf-${index}-${shelf.title}") {
-                    Spacer(Modifier.height(12.dp))
-                    Shelf(
-                        shelf = shelf,
-                        onItemClick = { item -> onItemClick(item, shelf.title) },
-                        onItemLongPress = onItemLongPress,
-                        currentSong = currentSong,
-                        isPlaying = isPlaying,
-                        largeHeader = true,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 2.dp),
+            ) {
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.isVideo) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "VIDEO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = Color.White.copy(alpha = 0.9f),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Sleek thin indicator bar styled like JOOX's bottom slider.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.22f)),
+            ) {
+                if (isCurrent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (isPlaying) 0.42f else 0.18f)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
                     )
                 }
             }
 
-            if (loadingMore) feedMoreSkeleton()
+            if (showSwipeHint) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.56f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = swipeHintText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.56f),
+                    )
+                }
+            }
         }
     }
 }
