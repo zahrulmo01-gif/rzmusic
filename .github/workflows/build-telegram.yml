@@ -37,7 +37,7 @@ jobs:
           name: rzmusic-prod-debug-apk
           path: app/build/outputs/apk/prod/debug/*.apk
 
-      - name: Send APK ZIP to Telegram (Success)
+      - name: Send Download Link to Telegram (Success)
         if: success()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -49,34 +49,16 @@ jobs:
           if [ -z "$APK_FILE" ]; then
             APK_FILE=$(ls -1 app/build/outputs/apk/prod/debug/*.apk | head -n 1)
           fi
-          echo "Found APK: $APK_FILE"
-          zip -j RZMusic-Build.zip "$APK_FILE"
-          ls -lh RZMusic-Build.zip
-          SIZE_BYTES=$(stat -c%s RZMusic-Build.zip)
-          LIMIT_BYTES=$((49 * 1024 * 1024))
-          if [ "$SIZE_BYTES" -le "$LIMIT_BYTES" ]; then
-            curl -f -F document=@"RZMusic-Build.zip" \
-                 -F caption="Build RZMusic berhasil! (${COMMIT_MSG})" \
-                 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument?chat_id=${TELEGRAM_CHAT_ID}"
-          else
-            split -b 45m -d -a 2 RZMusic-Build.zip RZMusic-Build.zip.
-            PARTS=(RZMusic-Build.zip.[0-9][0-9])
-            TOTAL=${#PARTS[@]}
-            IDX=1
-            for PART in "${PARTS[@]}"; do
-              curl -f -F document=@"$PART" \
-                   -F caption="RZMusic APK Part ${IDX}/${TOTAL} (${COMMIT_MSG})" \
-                   "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument?chat_id=${TELEGRAM_CHAT_ID}"
-              IDX=$((IDX + 1))
-            done
-            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-                 -d chat_id="${TELEGRAM_CHAT_ID}" \
-                 -d parse_mode="HTML" \
-                 --data-urlencode "text=✅ Build RZMusic berhasil!
-          Ukuran zip melebihi batas 50MB Telegram sehingga dikirim dalam ${TOTAL} bagian.
-          Atau unduh langsung 1 file APK dari artifact GitHub Actions:
+          APK_SIZE=$(du -h "$APK_FILE" | cut -f1)
+          APK_NAME=$(basename "$APK_FILE")
+          curl -f -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+               -d chat_id="${TELEGRAM_CHAT_ID}" \
+               -d parse_mode="HTML" \
+               --data-urlencode "text=✅ Build RZMusic berhasil!
+          File: ${APK_NAME} (${APK_SIZE})
+          Commit: ${COMMIT_MSG}
+          Download Artifact:
           ${RUN_URL}"
-          fi
 
       - name: Send Error Notification to Telegram (Failure)
         if: failure()
