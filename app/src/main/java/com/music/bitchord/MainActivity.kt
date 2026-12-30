@@ -4225,12 +4225,8 @@ private fun BitChordApp(
                             selectedTab == TAB_HOME && route == null && detail == null && selectedMoodGenre == null
                         ) {
                             {
-                                val forYouLabel = org.jetbrains.compose.resources.stringResource(
-                                    com.music.bitchord.sharedui.resources.Res.string.home_tab_home,
-                                )
-                                val exploreLabel = org.jetbrains.compose.resources.stringResource(
-                                    com.music.bitchord.sharedui.resources.Res.string.home_tab_recommendations,
-                                )
+                                val forYouLabel = stringResource(R.string.home_tab_for_you)
+                                val exploreLabel = stringResource(R.string.home_tab_explore)
                                 HomeTopTabBar(
                                     forYouLabel = forYouLabel,
                                     exploreLabel = exploreLabel,
