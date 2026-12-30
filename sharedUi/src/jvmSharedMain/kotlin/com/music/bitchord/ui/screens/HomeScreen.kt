@@ -49,6 +49,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,7 +58,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlin.random.Random
@@ -86,6 +90,8 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Storage
 import com.music.bitchord.ui.icons.BitChordIcons
 import coil3.compose.AsyncImage
@@ -222,6 +228,13 @@ fun HomeScreen(
      * Null for no cap, whatever the date.
      */
     onSantaCapTap: (() -> Unit)? = null,
+    /** Currently selected top tab: [HOME_TAB_FOR_YOU] or [HOME_TAB_EXPLORE]. */
+    selectedHomeTab: Int = HOME_TAB_FOR_YOU,
+    /** Live playback position and duration in ms for the Player-style Jelajahi tab. */
+    playbackPositionMs: Long = 0L,
+    playbackDurationMs: Long = 0L,
+    onPlayPauseToggle: (() -> Unit)? = null,
+    onSeekTo: ((Long) -> Unit)? = null,
 ) {
     // Read once: the season does not turn over while Home is on screen.
     val holiday = remember { isHolidaySeason() }
@@ -237,21 +250,13 @@ fun HomeScreen(
     // (see [SpeedDialShelf]); off leaves the shelf as the feed's other rows are.
     val speedDialOn by SpeedDialSetting.enabled.collectAsState()
     val chipFeed = selectedChip != null
-    // Two top tabs: 0 = Untuk kamu (normal Home), 1 = Jelajahi (JOOX-style vertical pager).
-    var selectedHomeTab by rememberSaveable { mutableIntStateOf(HOME_TAB_FOR_YOU) }
-    val forYouTabLabel = stringResource(Res.string.home_tab_home)
-    val exploreTabLabel = stringResource(Res.string.home_tab_recommendations)
     // Find Your Mood's order: shuffled anew on each launch and each pull to
     // refresh, held still while the page is scrolled or left and come back to.
     var moodSeed by rememberSaveable { mutableIntStateOf(Random.nextInt()) }
     LaunchedEffect(refreshing) { if (refreshing) moodSeed = Random.nextInt() }
     // Top Picks' pictures and motion wait for the feed — see LocalArtworkImages.
     val feedReady = state !is UiState.Loading
-    val headerTopPadding = if (title != null) {
-        (contentPadding.calculateTopPadding() - HOME_TITLE_LIFT).coerceAtLeast(0.dp)
-    } else {
-        contentPadding.calculateTopPadding()
-    }
+    val headerTopPadding = contentPadding.calculateTopPadding()
     CompositionLocalProvider(
         LocalArtworkMotion provides (artworkMotion && feedReady),
         LocalArtworkImages provides feedReady,
@@ -267,149 +272,122 @@ fun HomeScreen(
                 contentPadding = contentPadding,
                 currentSong = currentSong,
                 isPlaying = isPlaying,
+                playbackPositionMs = playbackPositionMs,
+                playbackDurationMs = playbackDurationMs,
                 onItemClick = onItemClick,
+                onPlayPauseToggle = onPlayPauseToggle,
+                onSeekTo = onSeekTo,
                 onItemLongPress = onItemLongPress,
                 onRetry = onRetry,
                 onLoadMore = onLoadMore,
                 loadingMore = loadingMore,
             )
-            // Subtle top scrim so floating tabs stay crisp over any album artwork.
+            // Subtle top scrim so the floating top bar tabs stay crisp over any album art.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(headerTopPadding + 72.dp)
+                    .height(headerTopPadding + 16.dp)
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.62f),
+                                Color.Black.copy(alpha = 0.65f),
                                 Color.Black.copy(alpha = 0.25f),
                                 Color.Transparent,
                             ),
                         ),
                     ),
             )
-            HomeTopTabBar(
-                forYouLabel = forYouTabLabel,
-                exploreLabel = exploreTabLabel,
-                selectedTab = selectedHomeTab,
-                onSelectTab = { selectedHomeTab = it },
-                overDarkBackdrop = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(top = headerTopPadding + 4.dp, start = PAGE_GUTTER, end = PAGE_GUTTER),
-            )
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                HomeTopTabBar(
-                    forYouLabel = forYouTabLabel,
-                    exploreLabel = exploreTabLabel,
-                    selectedTab = selectedHomeTab,
-                    onSelectTab = { selectedHomeTab = it },
-                    overDarkBackdrop = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            top = headerTopPadding + 4.dp,
-                            start = PAGE_GUTTER,
-                            end = PAGE_GUTTER,
-                            bottom = 6.dp,
-                        ),
-                )
-                PullToRefresh(
-                    refreshing = refreshing,
-                    onRefresh = onRefresh,
-                    state = pullState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+            PullToRefresh(
+                refreshing = refreshing,
+                onRefresh = onRefresh,
+                state = pullState,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = contentPadding,
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                    if (!signedIn && onSignIn != null) {
+                        item {
+                            // Read in this item, so a scroll starting or ending
+                            // recomposes the banner alone.
+                            SignInBanner(
+                                onSignIn = onSignIn,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                                motion = LocalArtworkMotion.current && !listState.isScrollInProgress,
+                            )
+                        }
+                    }
+                    if (onChipSelect != null && chips.isNotEmpty()) {
+                        item(key = "home-chips") {
+                            HomeChipRow(chips, selectedChip, onChipSelect)
+                        }
+                    }
+                    // Speed dial leads Home once the feed lands (see
+                    // [withSpeedDialLeading]), so its grid holds that place meanwhile.
+                    if (state is UiState.Loading && speedDialOn && !chipFeed) {
+                        speedDialSkeleton()
+                    }
+                    // Top Picks can paint before the feed lands. Once it has, every
+                    // row — Top Picks, moods and shelves alike — is drawn in the
+                    // listener's own order by [homeRows].
+                    if (state !is UiState.Success && onTopPickClick != null && !chipFeed &&
+                        homeLayout.isVisible(HomeLayout.TOP_PICKS)
                     ) {
-                        if (title != null) {
-                            item { HomeTitle(title, replayYear, onSantaCapTap = capTap) }
-                        }
-                        if (!signedIn && onSignIn != null) {
-                            item {
-                                // Read in this item, so a scroll starting or ending
-                                // recomposes the banner alone.
-                                SignInBanner(
-                                    onSignIn = onSignIn,
-                                    modifier = Modifier.padding(bottom = 8.dp),
-                                    motion = LocalArtworkMotion.current && !listState.isScrollInProgress,
-                                )
-                            }
-                        }
-                        if (onChipSelect != null && chips.isNotEmpty()) {
-                            item(key = "home-chips") {
-                                HomeChipRow(chips, selectedChip, onChipSelect)
-                            }
-                        }
-                        // Speed dial leads Home once the feed lands (see
-                        // [withSpeedDialLeading]), so its grid holds that place meanwhile.
-                        if (state is UiState.Loading && speedDialOn && !chipFeed) {
-                            speedDialSkeleton()
-                        }
-                        // Top Picks can paint before the feed lands. Once it has, every
-                        // row — Top Picks, moods and shelves alike — is drawn in the
-                        // listener's own order by [homeRows].
-                        if (state !is UiState.Success && onTopPickClick != null && !chipFeed &&
-                            homeLayout.isVisible(HomeLayout.TOP_PICKS)
-                        ) {
-                            when {
-                                !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
-                                    TopPicksShelf(
-                                        picks = topPicks,
-                                        listenerName = listenerName,
-                                        onClick = onTopPickClick,
-                                        onLongPress = onTopPickLongPress,
-                                    )
-                                }
-                                topPicks == null && topPicksLoading -> topPicksSkeleton()
-                            }
-                        }
-                        when (state) {
-                            is UiState.Loading -> {
-                                if (recentlyPlayedLoading && !chipFeed) {
-                                    recentlyPlayedSkeleton()
-                                }
-                                feedSkeleton()
-                            }
-                            is UiState.Error -> item {
-                                MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
-                            }
-                            is UiState.Success -> {
-                                if (recentlyPlayedLoading && !chipFeed) {
-                                    recentlyPlayedSkeleton()
-                                }
-                                if (chipFeed && state.data.isEmpty()) {
-                                    item { MessageState(stringResource(Res.string.home_chip_empty)) }
-                                }
-                                // A chip's feed is YouTube's category page: the page's own
-                                // rows step aside, and the listener's Home order is not
-                                // imposed on shelves it was never arranged for.
-                                homeRows(
-                                    shelves = state.data,
-                                    layout = if (chipFeed) HomeLayout.Default else homeLayout,
-                                    topPicks = topPicks,
-                                    topPicksLoading = topPicksLoading,
+                        when {
+                            !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
+                                TopPicksShelf(
+                                    picks = topPicks,
                                     listenerName = listenerName,
-                                    onTopPickClick = onTopPickClick.takeUnless { chipFeed },
-                                    onTopPickLongPress = onTopPickLongPress,
-                                    onMoodClick = onMoodClick.takeUnless { chipFeed },
-                                    onMoodsShowAll = onMoodsShowAll,
-                                    moodSeed = moodSeed,
-                                    onItemClick = onItemClick,
-                                    onItemLongPress = onItemLongPress,
-                                    currentSong = currentSong,
-                                    isPlaying = isPlaying,
-                                    // A chip's feed is YouTube's page, not the listener's Home.
-                                    speedDialGrid = speedDialOn && !chipFeed,
+                                    onClick = onTopPickClick,
+                                    onLongPress = onTopPickLongPress,
                                 )
-                                if (loadingMore) feedMoreSkeleton()
                             }
+                            topPicks == null && topPicksLoading -> topPicksSkeleton()
+                        }
+                    }
+                    when (state) {
+                        is UiState.Loading -> {
+                            if (recentlyPlayedLoading && !chipFeed) {
+                                recentlyPlayedSkeleton()
+                            }
+                            feedSkeleton()
+                        }
+                        is UiState.Error -> item {
+                            MessageState(state.message, actionLabel = stringResource(Res.string.retry), onAction = onRetry)
+                        }
+                        is UiState.Success -> {
+                            if (recentlyPlayedLoading && !chipFeed) {
+                                recentlyPlayedSkeleton()
+                            }
+                            if (chipFeed && state.data.isEmpty()) {
+                                item { MessageState(stringResource(Res.string.home_chip_empty)) }
+                            }
+                            // A chip's feed is YouTube's category page: the page's own
+                            // rows step aside, and the listener's Home order is not
+                            // imposed on shelves it was never arranged for.
+                            homeRows(
+                                shelves = state.data,
+                                layout = if (chipFeed) HomeLayout.Default else homeLayout,
+                                topPicks = topPicks,
+                                topPicksLoading = topPicksLoading,
+                                listenerName = listenerName,
+                                onTopPickClick = onTopPickClick.takeUnless { chipFeed },
+                                onTopPickLongPress = onTopPickLongPress,
+                                onMoodClick = onMoodClick.takeUnless { chipFeed },
+                                onMoodsShowAll = onMoodsShowAll,
+                                moodSeed = moodSeed,
+                                onItemClick = onItemClick,
+                                onItemLongPress = onItemLongPress,
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
+                                // A chip's feed is YouTube's page, not the listener's Home.
+                                speedDialGrid = speedDialOn && !chipFeed,
+                            )
+                            if (loadingMore) feedMoreSkeleton()
                         }
                     }
                 }
@@ -442,27 +420,28 @@ fun HomeScreen(
     }
 }
 
-private const val HOME_TAB_FOR_YOU = 0
-private const val HOME_TAB_EXPLORE = 1
+const val HOME_TAB_FOR_YOU = 0
+const val HOME_TAB_EXPLORE = 1
 
 /**
- * Minimal top header with two tabs only: "Untuk kamu" and "Jelajahi".
- * The active tab renders as a solid white pill with dark bold text, matching
- * the JOOX-style discovery header.
+ * Minimal top header with two tabs only ("Untuk kamu" and "Jelajahi") plus the
+ * Replay year badge right beside "Jelajahi", aligned horizontally with the
+ * top-bar account button.
  */
 @Composable
-private fun HomeTopTabBar(
+fun HomeTopTabBar(
     forYouLabel: String,
     exploreLabel: String,
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
     overDarkBackdrop: Boolean,
+    replayYear: ReplayYearBadge? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         HomeTopTabPill(
@@ -491,6 +470,10 @@ private fun HomeTopTabBar(
                 }
             },
         )
+        if (replayYear != null) {
+            Spacer(Modifier.width(2.dp))
+            ReplayYearButton(replayYear, height = 26.dp)
+        }
     }
 }
 
@@ -504,9 +487,9 @@ private fun HomeTopTabPill(
     val activeBg = if (overDarkBackdrop) Color.White else MaterialTheme.colorScheme.onSurface
     val activeFg = if (overDarkBackdrop) Color(0xFF141414) else MaterialTheme.colorScheme.surface
     val inactiveFg = if (overDarkBackdrop) {
-        Color.White.copy(alpha = 0.72f)
+        Color.White.copy(alpha = 0.78f)
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
     }
     val bgColor by animateColorAsState(
         targetValue = if (selected) activeBg else Color.Transparent,
@@ -522,7 +505,7 @@ private fun HomeTopTabPill(
             .clip(CircleShape)
             .background(bgColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -538,7 +521,7 @@ private fun HomeTopTabPill(
 }
 
 /**
- * Full-screen vertical swipeable discovery player (JOOX-style) for the Jelajahi tab.
+ * Full-screen vertical swipeable Player-style discovery view for the Jelajahi tab.
  */
 @Composable
 private fun ExploreVerticalFeed(
@@ -546,7 +529,11 @@ private fun ExploreVerticalFeed(
     contentPadding: PaddingValues,
     currentSong: Song?,
     isPlaying: Boolean,
+    playbackPositionMs: Long,
+    playbackDurationMs: Long,
     onItemClick: (ShelfItem, String) -> Unit,
+    onPlayPauseToggle: (() -> Unit)?,
+    onSeekTo: ((Long) -> Unit)?,
     onItemLongPress: ((ShelfItem) -> Unit)?,
     onRetry: () -> Unit,
     onLoadMore: (() -> Unit)?,
@@ -595,6 +582,7 @@ private fun ExploreVerticalFeed(
                     }
                 } else {
                     val pagerState = rememberPagerState(pageCount = { trackEntries.size })
+                    val scope = rememberCoroutineScope()
                     val latestEntries by rememberUpdatedState(trackEntries)
                     val latestOnItemClick by rememberUpdatedState(onItemClick)
                     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
@@ -628,15 +616,37 @@ private fun ExploreVerticalFeed(
                         modifier = Modifier.fillMaxSize(),
                     ) { page ->
                         val (item, shelfTitle) = trackEntries[page]
+                        val isCurrent = isCurrentTrack(item)
                         ExploreSongPage(
                             item = item,
-                            shelfTitle = shelfTitle,
-                            isCurrent = isCurrentTrack(item),
-                            isPlaying = isPlaying,
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && isPlaying,
+                            positionMs = if (isCurrent) playbackPositionMs else 0L,
+                            durationMs = if (isCurrent) playbackDurationMs else 0L,
+                            canPrev = page > 0,
+                            canNext = page < trackEntries.lastIndex,
                             showSwipeHint = page == 0 && trackEntries.size > 1,
                             swipeHintText = swipeHint,
+                            topPadding = contentPadding.calculateTopPadding(),
                             bottomPadding = contentPadding.calculateBottomPadding(),
-                            onPlayClick = { onItemClick(item, shelfTitle) },
+                            onPlayPause = {
+                                if (isCurrent && onPlayPauseToggle != null) {
+                                    onPlayPauseToggle()
+                                } else {
+                                    onItemClick(item, shelfTitle)
+                                }
+                            },
+                            onPrev = {
+                                if (page > 0) {
+                                    scope.launch { pagerState.animateScrollToPage(page - 1) }
+                                }
+                            },
+                            onNext = {
+                                if (page < trackEntries.lastIndex) {
+                                    scope.launch { pagerState.animateScrollToPage(page + 1) }
+                                }
+                            },
+                            onSeekTo = onSeekTo,
                             onMoreClick = onItemLongPress?.let { handler -> { handler(item) } },
                         )
                     }
@@ -649,128 +659,119 @@ private fun ExploreVerticalFeed(
 @Composable
 private fun ExploreSongPage(
     item: ShelfItem,
-    shelfTitle: String,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    canPrev: Boolean,
+    canNext: Boolean,
     showSwipeHint: Boolean,
     swipeHintText: String,
+    topPadding: Dp,
     bottomPadding: Dp,
-    onPlayClick: () -> Unit,
+    onPlayPause: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSeekTo: ((Long) -> Unit)?,
     onMoreClick: (() -> Unit)?,
 ) {
     val artModel = item.thumbnailUrl.artworkAt(1080)
-    val coverShape = RoundedCornerShape(20.dp)
+    val coverShape = RoundedCornerShape(16.dp)
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val progress = if (dragging) {
+        dragFraction
+    } else if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(onClick = onPlayClick),
-    ) {
-        // 1. Full-bleed blurred atmospheric background.
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. Full-bleed blurred atmospheric background matching the Player.
         AsyncImage(
             model = artModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(28.dp),
+                .blur(42.dp),
         )
-
-        // 2. Soft dark scrim gradient for rich contrast like JOOX.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.35f),
-                        0.45f to Color.Black.copy(alpha = 0.28f),
-                        0.72f to Color.Black.copy(alpha = 0.72f),
-                        1.0f to Color(0xFF0E0E10).copy(alpha = 0.96f),
+                        0.0f to Color.Black.copy(alpha = 0.45f),
+                        0.45f to Color.Black.copy(alpha = 0.36f),
+                        0.82f to Color(0xFF0E0E10).copy(alpha = 0.78f),
+                        1.0f to Color(0xFF0E0E10).copy(alpha = 0.94f),
                     ),
                 ),
         )
 
-        // 3. Sharp centered album artwork card.
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = bottomPadding * 0.45f)
-                .size(224.dp)
-                .shadow(24.dp, coverShape, clip = false)
-                .clip(coverShape)
-                .background(Color.White.copy(alpha = 0.08f))
-                .thumbnailBorder(coverShape),
-        ) {
-            AsyncImage(
-                model = artModel,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (isCurrent && isPlaying) {
-                SearchPlayingBars(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp),
-                )
-            }
-        }
-
-        // 4. Bottom song metadata & controls overlay (positioned above floating bottom bar).
+        // 2. Player-style vertical layout: artwork, title/artist, seek bar, transport controls.
         Column(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(
-                    start = PAGE_GUTTER,
-                    end = PAGE_GUTTER,
+                    top = topPadding + 16.dp,
                     bottom = bottomPadding + 12.dp,
+                    start = 24.dp,
+                    end = 24.dp,
                 ),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (shelfTitle.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .padding(bottom = 12.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        text = shelfTitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.92f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            Spacer(Modifier.weight(1f))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .aspectRatio(1f)
+                    .shadow(28.dp, coverShape, clip = false)
+                    .clip(coverShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .thumbnailBorder(coverShape)
+                    .clickable(onClick = onPlayPause),
+            ) {
+                AsyncImage(
+                    model = artModel,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
+            Spacer(Modifier.weight(1f))
+
+            // Song Title + Artist + More menu button.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        lineHeight = 28.sp,
-                    ),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onPlayClick) {
-                    Icon(
-                        imageVector = if (isCurrent && isPlaying) {
-                            Icons.Rounded.Pause
-                        } else {
-                            Icons.Rounded.PlayArrow
-                        },
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp),
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
+                            lineHeight = 28.sp,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = item.subtitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 16.sp,
+                        ),
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (onMoreClick != null) {
@@ -778,39 +779,7 @@ private fun ExploreSongPage(
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.86f),
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 2.dp),
-            ) {
-                Text(
-                    text = item.subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (item.isVideo) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = "VIDEO",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = Color.White.copy(alpha = 0.9f),
+                            tint = Color.White.copy(alpha = 0.9f),
                         )
                     }
                 }
@@ -818,21 +787,90 @@ private fun ExploreSongPage(
 
             Spacer(Modifier.height(14.dp))
 
-            // Sleek thin indicator bar styled like JOOX's bottom slider.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.22f)),
+            // Interactive progress slider + timestamps.
+            Slider(
+                value = progress,
+                onValueChange = { value ->
+                    dragging = true
+                    dragFraction = value
+                },
+                onValueChangeFinished = {
+                    if (isCurrent && durationMs > 0L && onSeekTo != null) {
+                        onSeekTo((dragFraction * durationMs).toLong())
+                    }
+                    dragging = false
+                },
+                enabled = isCurrent && durationMs > 0L && onSeekTo != null,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                    disabledThumbColor = Color.White.copy(alpha = 0.4f),
+                    disabledActiveTrackColor = Color.White.copy(alpha = 0.4f),
+                    disabledInactiveTrackColor = Color.White.copy(alpha = 0.18f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (isCurrent) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(if (isPlaying) 0.42f else 0.18f)
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(Color.White),
+                Text(
+                    text = formatExploreTime(if (dragging) (dragFraction * durationMs).toLong() else positionMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+                Text(
+                    text = if (durationMs > 0L) formatExploreTime(durationMs) else "--:--",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Transport controls: Previous / Play-Pause / Next.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onPrev,
+                    enabled = canPrev,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = null,
+                        tint = if (canPrev) Color.White else Color.White.copy(alpha = 0.3f),
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onPlayPause,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f)),
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(42.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onNext,
+                    enabled = canNext,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = null,
+                        tint = if (canNext) Color.White else Color.White.copy(alpha = 0.3f),
+                        modifier = Modifier.size(40.dp),
                     )
                 }
             }
@@ -841,7 +879,7 @@ private fun ExploreSongPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp),
+                        .padding(top = 8.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -861,6 +899,13 @@ private fun ExploreSongPage(
             }
         }
     }
+}
+
+private fun formatExploreTime(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
 
 /**

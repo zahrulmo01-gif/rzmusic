@@ -179,6 +179,8 @@ fun FrostedTopBar(
      * Root tabs have no back button there for it to collide with.
      */
     accessory: (@Composable () -> Unit)? = null,
+    /** Unboxed leading content aligned horizontally with [actions] (e.g. Home's top tabs). */
+    leading: (@Composable () -> Unit)? = null,
     actions: @Composable () -> Unit = {},
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -320,7 +322,7 @@ fun FrostedTopBar(
             Row(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .then(if (accessory != null) Modifier.fillMaxWidth().padding(start = edge) else Modifier)
+                    .then(if (accessory != null || leading != null) Modifier.fillMaxWidth().padding(start = edge) else Modifier)
                     // The page's gutter (the navbar keeps Apple's wider one);
                     // the pill's inset below is internal padding around the
                     // icons, not extra margin.
@@ -330,6 +332,11 @@ fun FrostedTopBar(
                 if (accessory != null) {
                     Box(Modifier.weight(1f)) {
                         AccessoryPill(content = accessory)
+                    }
+                    Spacer(Modifier.width(ACCESSORY_GAP))
+                } else if (leading != null) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        leading()
                     }
                     Spacer(Modifier.width(ACCESSORY_GAP))
                 }

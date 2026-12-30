@@ -380,7 +380,10 @@ import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.toGroup
 import com.music.bitchord.data.settings.LibraryViewType
 import com.music.bitchord.data.settings.LocalMusicSort
+import com.music.bitchord.ui.screens.HOME_TAB_EXPLORE
+import com.music.bitchord.ui.screens.HOME_TAB_FOR_YOU
 import com.music.bitchord.ui.screens.HomeScreen
+import com.music.bitchord.ui.screens.HomeTopTabBar
 import com.music.bitchord.ui.screens.MixesScreen
 import com.music.bitchord.ui.screens.LibraryGridPage
 import com.music.bitchord.ui.screens.usesSpotifyStylePage
@@ -1305,6 +1308,7 @@ private fun BitChordApp(
     }
 
     val homeListState = rememberLazyListState()
+    var selectedHomeTab by rememberSaveable { mutableIntStateOf(HOME_TAB_FOR_YOU) }
     val exploreListState = rememberLazyListState()
     val moodGenreListState = rememberLazyListState()
     val libraryListState = rememberLazyListState()
@@ -3736,7 +3740,14 @@ private fun BitChordApp(
                                     refreshing = MainViewModel.Feed.HOME in refreshing,
                                     onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
                                     pullState = homePull,
-                                    contentPadding = listPadding,
+                                    contentPadding = if (selectedHomeTab == HOME_TAB_EXPLORE) {
+                                        PaddingValues(
+                                            top = listPadding.calculateTopPadding(),
+                                            bottom = 112.dp,
+                                        )
+                                    } else {
+                                        listPadding
+                                    },
                                     onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
                                     loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
                                     chips = homeChips,
@@ -3759,6 +3770,11 @@ private fun BitChordApp(
                                     replayYear = replayYearBadge,
                                     homeLayout = homeLayout,
                                     onSantaCapTap = playChristmas,
+                                    selectedHomeTab = selectedHomeTab,
+                                    playbackPositionMs = player.position.positionMs,
+                                    playbackDurationMs = player.durationMs,
+                                    onPlayPauseToggle = { togglePlayPause() },
+                                    onSeekTo = { controller?.seekTo(it) },
                                     onTopPickLongPress = { pick ->
                                         pick.browseId?.let { browseId ->
                                             onShelfLongPress(
@@ -4204,6 +4220,29 @@ private fun BitChordApp(
                             else -> null
                         },
                         modifier = Modifier.align(Alignment.TopCenter),
+                        // Aligned horizontally with the account avatar on Home.
+                        leading = if (
+                            selectedTab == TAB_HOME && route == null && detail == null && selectedMoodGenre == null
+                        ) {
+                            {
+                                val forYouLabel = org.jetbrains.compose.resources.stringResource(
+                                    com.music.bitchord.sharedui.resources.Res.string.home_tab_home,
+                                )
+                                val exploreLabel = org.jetbrains.compose.resources.stringResource(
+                                    com.music.bitchord.sharedui.resources.Res.string.home_tab_recommendations,
+                                )
+                                HomeTopTabBar(
+                                    forYouLabel = forYouLabel,
+                                    exploreLabel = exploreLabel,
+                                    selectedTab = selectedHomeTab,
+                                    onSelectTab = { selectedHomeTab = it },
+                                    overDarkBackdrop = selectedHomeTab == HOME_TAB_EXPLORE,
+                                    replayYear = replayYearBadge,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                         // Only on the Search tab itself, not on anything pushed over it.
                         accessory = if (
                             selectedTab == TAB_SEARCH && route == null && detail == null && selectedMoodGenre == null
@@ -4487,9 +4526,15 @@ private fun BitChordApp(
                         },
                     )
 
+                    // Hide the miniplayer while on the full-screen Player-style Jelajahi tab.
+                    val inHomeExplore = selectedTab == TAB_HOME &&
+                        selectedHomeTab == HOME_TAB_EXPLORE &&
+                        route == null && detail == null && selectedMoodGenre == null
+                    val miniPlayerSong = if (inHomeExplore) null else player.song
+
                     // Drawn before the bars so their own glass reads on top of it.
                     BottomFadeScrim(
-                        withMiniPlayer = player.song != null,
+                        withMiniPlayer = miniPlayerSong != null,
                         // Not the wash: by the foot of the screen the page has finished
                         // easing out of it and into this, so this is what is actually
                         // under the tab bar.
@@ -4591,7 +4636,7 @@ private fun BitChordApp(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         QueueActionNoticeHost(queueNotice)
-                        player.song?.let { song ->
+                        miniPlayerSong?.let { song ->
                             MiniPlayer(
                                 song = song,
                                 isPlaying = player.isPlaying,
