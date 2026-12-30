@@ -297,6 +297,8 @@ fun HomeScreen(
                 playbackDurationMs = playbackDurationMs,
                 lyrics = lyrics,
                 lyricsChecked = lyricsChecked,
+                isCurrentLiked = isCurrentLiked,
+                onToggleLike = onToggleLike,
                 onItemClick = onItemClick,
                 onPlayPauseToggle = onPlayPauseToggle,
                 onSeekTo = onSeekTo,
