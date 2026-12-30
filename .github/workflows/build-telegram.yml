@@ -1,0 +1,68 @@
+name: Build APK & Send to Telegram
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-send:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleProdDebug --no-daemon
+
+      - name: Upload APK Artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rzmusic-prod-debug-apk
+          path: app/build/outputs/apk/prod/debug/*.apk
+
+      - name: Send APK ZIP to Telegram (Success)
+        if: success()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          APK_FILE=$(ls -1 app/build/outputs/apk/prod/debug/*.apk | head -n 1)
+          echo "Found APK: $APK_FILE"
+          zip -j RZMusic-Build.zip "$APK_FILE"
+          ls -lh RZMusic-Build.zip
+          curl -f -F document=@"RZMusic-Build.zip" \
+               -F caption="Build RZMusic berhasil! (${COMMIT_MSG})" \
+               "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument?chat_id=${TELEGRAM_CHAT_ID}"
+
+      - name: Send Error Notification to Telegram (Failure)
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+               -d chat_id="${TELEGRAM_CHAT_ID}" \
+               -d parse_mode="HTML" \
+               --data-urlencode "text=❌ Build RZMusic Gagal!
+          Commit: ${COMMIT_MSG}
+          Log: ${RUN_URL}"
