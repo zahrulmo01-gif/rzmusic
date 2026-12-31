@@ -3214,7 +3214,17 @@ private fun BitChordApp(
                                         // Every page's scroll passes through here, so
                                         // the glass bar collapses on all of them
                                         // without each one having to know about it.
-                                        .nestedScroll(navBarScroll)
+                                        // Skip on Home Explore so swiping songs never
+                                        // collapses the bottom bar into two circles.
+                                        .then(
+                                            if (selectedTab == TAB_HOME && selectedHomeTab == HOME_TAB_EXPLORE &&
+                                                route == null && detail == null && selectedMoodGenre == null
+                                            ) {
+                                                Modifier
+                                            } else {
+                                                Modifier.nestedScroll(navBarScroll)
+                                            },
+                                        )
                                 } else {
                                     Modifier
                                 },
@@ -4618,11 +4628,12 @@ private fun BitChordApp(
                         // component they are stacked to imitate: the now playing
                         // controls dock into the tab bar rather than riding above it,
                         // and the pair folds together on scroll. See [GlassNavBar].
+                        val exploreBarScroll = rememberFloatingTabBarScrollConnection()
                         GlassNavBar(
                             tabs = tabs,
                             selectedIndex = selectedTab,
                             onTabSelected = onTabSelected,
-                            scrollConnection = navBarScroll,
+                            scrollConnection = if (inHomeExplore) exploreBarScroll else navBarScroll,
                             song = miniPlayerSong,
                             isPlaying = player.isPlaying,
                             isLoading = playPauseBusy,

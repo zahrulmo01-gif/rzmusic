@@ -133,6 +133,7 @@ fun GlassNavBar(
     // Held through a state that is always current instead, which also keeps the
     // handler out of the key.
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
+    val currentOnExpand by rememberUpdatedState(onExpand)
 
     // Search is the odd one out when collapsed: a circle of its own at the end
     // of the row. It is the last tab in BitChord's order, which is where the
@@ -166,7 +167,7 @@ fun GlassNavBar(
                     onPlayPause = onPlayPause,
                     onNext = onNext,
                     onPrevious = onPrevious,
-                    onExpand = onExpand,
+                    onExpand = { currentOnExpand() },
                     controlsLocked = controlsLocked,
                     onBlockedControl = onBlockedControl,
                     dock = dock,
@@ -188,7 +189,7 @@ fun GlassNavBar(
                     onPlayPause = onPlayPause,
                     onNext = onNext,
                     onPrevious = onPrevious,
-                    onExpand = onExpand,
+                    onExpand = { currentOnExpand() },
                     controlsLocked = controlsLocked,
                     onBlockedControl = onBlockedControl,
                     dock = dock,
