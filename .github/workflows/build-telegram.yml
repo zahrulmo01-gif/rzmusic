@@ -43,7 +43,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Slim Release APK
-        run: ./gradlew :app:assembleProdRelease -Pbitchord.bundleWear=false --no-daemon
+        run: ./gradlew :app:assembleProdRelease -Pbitchord.bundleWear=false -Pbitchord.arm64Only=true --no-daemon
 
       - name: Upload APK Artifact
         if: success()

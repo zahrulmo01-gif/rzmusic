@@ -133,7 +133,7 @@ import com.music.bitchord.ui.components.recentlyPlayedSkeleton
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.components.trackColumnWidth
 import com.music.bitchord.data.lyrics.LyricLine
-import com.music.bitchord.data.model.CanvasArtwork
+import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.ui.player.CanvasArtworkPlayer
 import com.music.bitchord.ui.player.MeshGradientBackground
@@ -141,12 +141,14 @@ import com.music.bitchord.ui.player.MeshPalette
 import com.music.bitchord.ui.player.PlayerPlatform
 import com.music.bitchord.ui.player.SyncedLyricsPanel
 import com.music.bitchord.ui.player.ThinSlider
-import com.music.bitchord.ui.player.TransportRow
 import com.music.bitchord.ui.player.rememberArtworkColors
 import com.music.bitchord.ui.player.rememberLyricPlayhead
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -896,6 +898,39 @@ private fun ExploreSongPage(
             )
         }
 
+        // Centered Play button shown ONLY when paused; hidden completely while playing.
+        AnimatedVisibility(
+            visible = !isPlaying,
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.64f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(onClick = onPlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(44.dp),
+                    )
+                }
+            }
+        }
+
         // Subtle dark lower tint for crisp white text over bright palettes.
         Box(
             modifier = Modifier
@@ -1053,20 +1088,6 @@ private fun ExploreSongPage(
                     color = Color.White.copy(alpha = 0.72f),
                 )
             }
-
-            Spacer(Modifier.height(10.dp))
-
-            // Exact real Player TransportRow (Previous / Play-Pause / Next).
-            TransportRow(
-                isPlaying = isPlaying,
-                isLoading = false,
-                previousEnabled = canPrev,
-                nextEnabled = canNext,
-                onPrevious = onPrev,
-                onPlayPause = onPlayPause,
-                onNext = onNext,
-                compact = true,
-            )
 
             if (showSwipeHint) {
                 Row(
