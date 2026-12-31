@@ -1309,6 +1309,7 @@ private fun BitChordApp(
 
     val homeListState = rememberLazyListState()
     var selectedHomeTab by rememberSaveable { mutableIntStateOf(HOME_TAB_FOR_YOU) }
+    var playingFromExplore by rememberSaveable { mutableStateOf(false) }
     val exploreListState = rememberLazyListState()
     val moodGenreListState = rememberLazyListState()
     val libraryListState = rememberLazyListState()
@@ -1738,6 +1739,9 @@ private fun BitChordApp(
      * where the surrounding list *is* the thing the user asked for.
      */
     val playRadio: (Song, QueueSource) -> Unit = { song, source ->
+        playingFromExplore = selectedTab == TAB_HOME &&
+            selectedHomeTab == HOME_TAB_EXPLORE &&
+            route == null && detail == null && selectedMoodGenre == null
         playRequestGeneration++
         activeRadioSeed = null
         scope.launch {
@@ -3721,10 +3725,13 @@ private fun BitChordApp(
                                         // property declared in another module.
                                         val browseId = item.browseId
                                         when {
-                                            song != null -> playRadio(
-                                                song,
-                                                QueueSource(shelfTitle, PlaybackSourceType.HOME),
-                                            )
+                                            song != null -> {
+                                                playingFromExplore = selectedHomeTab == HOME_TAB_EXPLORE
+                                                playRadio(
+                                                    song,
+                                                    QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                                )
+                                            }
                                             browseId != null -> viewModel.openDetail(
                                                 browseId = browseId,
                                                 title = item.title,
@@ -4585,6 +4592,19 @@ private fun BitChordApp(
                         }
                     }
 
+                    val expandMiniPlayer: () -> Unit = {
+                        if (playingFromExplore) {
+                            navigator.clear()
+                            viewModel.closeMoodGenre()
+                            selectedTab = TAB_HOME
+                            selectedHomeTab = HOME_TAB_EXPLORE
+                        } else if (reducePlayerMotion) {
+                            showNowPlaying = true
+                        } else {
+                            playerSheetMotion.open()
+                        }
+                    }
+
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
                     if (glassActive) Column(
                         modifier = Modifier
@@ -4603,7 +4623,7 @@ private fun BitChordApp(
                             selectedIndex = selectedTab,
                             onTabSelected = onTabSelected,
                             scrollConnection = navBarScroll,
-                            song = player.song,
+                            song = miniPlayerSong,
                             isPlaying = player.isPlaying,
                             isLoading = playPauseBusy,
                             animationsActive = !showNowPlaying,
@@ -4612,15 +4632,11 @@ private fun BitChordApp(
                             },
                             onNext = { controller?.seekToNextMediaItem() },
                             onPrevious = { controller?.seekToPrevious() },
-                            onExpand = if (reducePlayerMotion) {
-                                { showNowPlaying = true }
-                            } else {
-                                playerSheetMotion::open
-                            },
+                            onExpand = expandMiniPlayer,
                             controlsLocked = controlsLocked,
                             onBlockedControl = showHostOnlyNotice,
                             dock = activeDock,
-                            pull = playerSheetMotion.takeIf { !reducePlayerMotion },
+                            pull = playerSheetMotion.takeIf { !reducePlayerMotion && !playingFromExplore },
                             modifier = Modifier.fillMaxWidth(),
                             onActiveTabTap = onActiveTabTap,
                             autoMixArtwork = miniArtwork,
@@ -4652,15 +4668,11 @@ private fun BitChordApp(
                                 },
                                 onNext = { controller?.seekToNextMediaItem() },
                                 onPrevious = { controller?.seekToPrevious() },
-                                onExpand = if (reducePlayerMotion) {
-                                    { showNowPlaying = true }
-                                } else {
-                                    playerSheetMotion::open
-                                },
+                                onExpand = expandMiniPlayer,
                                 controlsLocked = controlsLocked,
                                 onBlockedControl = showHostOnlyNotice,
                                 dock = activeDock,
-                                pull = playerSheetMotion.takeIf { !reducePlayerMotion },
+                                pull = playerSheetMotion.takeIf { !reducePlayerMotion && !playingFromExplore },
                                 modifier = Modifier.fillMaxWidth(),
                                 autoMixArtwork = miniArtwork,
                             )

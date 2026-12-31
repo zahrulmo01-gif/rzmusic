@@ -133,13 +133,23 @@ import com.music.bitchord.ui.components.recentlyPlayedSkeleton
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.components.trackColumnWidth
 import com.music.bitchord.data.lyrics.LyricLine
+import com.music.bitchord.data.model.CanvasArtwork
 import com.music.bitchord.playback.PlaybackPosition
+import com.music.bitchord.ui.player.CanvasArtworkPlayer
 import com.music.bitchord.ui.player.MeshGradientBackground
 import com.music.bitchord.ui.player.MeshPalette
+import com.music.bitchord.ui.player.PlayerPlatform
 import com.music.bitchord.ui.player.SyncedLyricsPanel
 import com.music.bitchord.ui.player.ThinSlider
 import com.music.bitchord.ui.player.TransportRow
 import com.music.bitchord.ui.player.rememberArtworkColors
+import com.music.bitchord.ui.player.rememberLyricPlayhead
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import com.music.bitchord.ui.components.CAP_BRIM_X
 import com.music.bitchord.ui.components.CAP_BRIM_Y
 import com.music.bitchord.ui.components.CAP_BRIM_WIDTH
@@ -572,6 +582,12 @@ private fun ExploreVerticalFeed(
     loadingMore: Boolean,
 ) {
     var showFullLyrics by rememberSaveable { mutableStateOf(false) }
+    var currentCanvas by remember(currentSong?.videoId) { mutableStateOf<CanvasArtwork?>(null) }
+    LaunchedEffect(currentSong?.videoId) {
+        currentCanvas = currentSong?.let { song ->
+            runCatching { PlayerPlatform.host.canvasFor(song) }.getOrNull()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -672,6 +688,7 @@ private fun ExploreVerticalFeed(
                             isCurrent = isCurrent,
                             isPlaying = isCurrent && isPlaying,
                             isLiked = isCurrent && isCurrentLiked,
+                            canvas = if (isCurrent) currentCanvas else null,
                             playbackPosition = playbackPosition,
                             positionMs = if (isCurrent) playbackPositionMs else 0L,
                             durationMs = if (isCurrent) playbackDurationMs else 0L,
@@ -794,6 +811,7 @@ private fun ExploreSongPage(
     isCurrent: Boolean,
     isPlaying: Boolean,
     isLiked: Boolean,
+    canvas: CanvasArtwork?,
     playbackPosition: PlaybackPosition?,
     positionMs: Long,
     durationMs: Long,
@@ -818,24 +836,41 @@ private fun ExploreSongPage(
     val palette = rememberArtworkColors(artModel)
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    val shownPositionMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else positionMs
+    val livePositionMs = playbackPosition?.takeIf { isCurrent }?.let { rememberLyricPlayhead(it).positionMs } ?: positionMs
+    val shownPositionMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else livePositionMs
     val progress = if (dragging) {
         dragFraction
     } else if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        (livePositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
 
-    // Current synced lyric line for the compact 2-line preview.
-    val currentLyricText = remember(lyrics, positionMs, isCurrent) {
-        if (!isCurrent || lyrics.isNullOrEmpty()) {
-            null
-        } else {
-            val active = lyrics.lastOrNull { it.timeMs <= positionMs } ?: lyrics.first()
-            active.text.takeIf { it.isNotBlank() }
-        }
+    // Current synced lyric line driven by the real Player lyric playhead.
+    val currentLyricText = if (!isCurrent || lyrics.isNullOrEmpty()) {
+        null
+    } else {
+        val active = lyrics.lastOrNull { it.timeMs <= livePositionMs } ?: lyrics.first()
+        active.text.takeIf { it.isNotBlank() }
     }
+
+    val mediaModifier = Modifier
+        .fillMaxWidth()
+        .fillMaxHeight(0.64f)
+        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+            drawContent()
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.Black,
+                    0.58f to Color.Black,
+                    0.84f to Color.Black.copy(alpha = 0.35f),
+                    1.0f to Color.Transparent,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        .clickable(onClick = onPlayPause)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Exact real Player animated mesh gradient backdrop.
@@ -845,30 +880,21 @@ private fun ExploreSongPage(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2. Full-bleed top artwork seamlessly fading into the mesh gradient (like Photo 1).
-        AsyncImage(
-            model = artModel,
-            contentDescription = item.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.64f)
-                .align(Alignment.TopCenter)
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to Color.Black,
-                            0.58f to Color.Black,
-                            0.84f to Color.Black.copy(alpha = 0.35f),
-                            1.0f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-                .clickable(onClick = onPlayPause),
-        )
+        // 2. Looping Canvas video (when available) or full-bleed artwork seamlessly fading into mesh gradient.
+        if (isCurrent && canvas != null) {
+            CanvasArtworkPlayer(
+                canvas = canvas,
+                isPlaying = isPlaying,
+                modifier = mediaModifier.align(Alignment.TopCenter),
+            )
+        } else {
+            AsyncImage(
+                model = artModel,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = mediaModifier.align(Alignment.TopCenter),
+            )
+        }
 
         // Subtle dark lower tint for crisp white text over bright palettes.
         Box(
@@ -947,7 +973,7 @@ private fun ExploreSongPage(
                 }
             }
 
-            // Compact 2-line synced lyric preview (tap to open full lyrics).
+            // Live rolling 2-line synced lyric preview (tap to open full lyrics).
             if (isCurrent && currentLyricText != null) {
                 Row(
                     modifier = Modifier
@@ -958,18 +984,27 @@ private fun ExploreSongPage(
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = currentLyricText,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                    AnimatedContent(
+                        targetState = currentLyricText,
+                        transitionSpec = {
+                            (slideInVertically { it / 2 } + fadeIn()) togetherWith
+                                (slideOutVertically { -it / 2 } + fadeOut())
+                        },
+                        label = "exploreLyricLine",
                         modifier = Modifier.weight(1f),
-                    )
+                    ) { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,

@@ -52,7 +52,7 @@ jobs:
           name: rzmusic-prod-arm64-release-apk
           path: app/build/outputs/apk/prod/release/app-prod-arm64-v8a-release.apk
 
-      - name: Send Download Link to Telegram (Success)
+      - name: Send APK to Telegram (Success)
         if: success()
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -66,14 +66,24 @@ jobs:
           fi
           APK_SIZE=$(du -h "$APK_FILE" | cut -f1)
           APK_NAME=$(basename "$APK_FILE")
-          curl -f -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-               -d chat_id="${TELEGRAM_CHAT_ID}" \
-               -d parse_mode="HTML" \
-               --data-urlencode "text=✅ Build RZ Music berhasil!
+          SIZE_BYTES=$(stat -c%s "$APK_FILE")
+          LIMIT_BYTES=$((49 * 1024 * 1024))
+          if [ "$SIZE_BYTES" -le "$LIMIT_BYTES" ]; then
+            curl -f -s -F document=@"$APK_FILE" \
+                 -F caption="✅ Build RZ Music berhasil!
+          File: ${APK_NAME} (${APK_SIZE})
+          Commit: ${COMMIT_MSG}" \
+                 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument?chat_id=${TELEGRAM_CHAT_ID}"
+          else
+            curl -f -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                 -d chat_id="${TELEGRAM_CHAT_ID}" \
+                 -d parse_mode="HTML" \
+                 --data-urlencode "text=✅ Build RZ Music berhasil!
           File: ${APK_NAME} (${APK_SIZE})
           Commit: ${COMMIT_MSG}
           Download Artifact:
           ${RUN_URL}"
+          fi
 
       - name: Send Error Notification to Telegram (Failure)
         if: failure()
