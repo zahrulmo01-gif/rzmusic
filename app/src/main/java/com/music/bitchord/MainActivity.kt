@@ -100,6 +100,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
@@ -1308,8 +1309,14 @@ private fun BitChordApp(
     }
 
     val homeListState = rememberLazyListState()
-    var selectedHomeTab by rememberSaveable { mutableIntStateOf(HOME_TAB_FOR_YOU) }
-    var playingFromExplore by rememberSaveable { mutableStateOf(false) }
+    // In-memory session state for Home's vertical swipeable For You feed.
+    // Preserved across tab switches; resets cleanly on cold app restart.
+    var forYouSavedPage by remember { mutableIntStateOf(0) }
+    var forYouSavedSongId by remember { mutableStateOf<String?>(null) }
+    var forYouSavedPositionMs by remember { mutableLongStateOf(0L) }
+    var forYouSavedDurationMs by remember { mutableLongStateOf(0L) }
+    var pendingForYouSeekMs by remember { mutableLongStateOf(0L) }
+    var playingFromForYou by remember { mutableStateOf(false) }
     val exploreListState = rememberLazyListState()
     val moodGenreListState = rememberLazyListState()
     val libraryListState = rememberLazyListState()
@@ -1739,8 +1746,7 @@ private fun BitChordApp(
      * where the surrounding list *is* the thing the user asked for.
      */
     val playRadio: (Song, QueueSource) -> Unit = { song, source ->
-        playingFromExplore = selectedTab == TAB_HOME &&
-            selectedHomeTab == HOME_TAB_EXPLORE &&
+        playingFromForYou = selectedTab == TAB_HOME &&
             route == null && detail == null && selectedMoodGenre == null
         playRequestGeneration++
         activeRadioSeed = null
@@ -3217,7 +3223,7 @@ private fun BitChordApp(
                                         // Skip on Home Explore so swiping songs never
                                         // collapses the bottom bar into two circles.
                                         .then(
-                                            if (selectedTab == TAB_HOME && selectedHomeTab == HOME_TAB_EXPLORE &&
+                                            if (selectedTab == TAB_HOME &&
                                                 route == null && detail == null && selectedMoodGenre == null
                                             ) {
                                                 Modifier
@@ -3720,100 +3726,91 @@ private fun BitChordApp(
                                     },
                                 )
                             } else when ((destination as? AppDestination.Tab)?.index ?: selectedTab) {
-                                TAB_HOME -> HomeScreen(
-                                    state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
-                                    listState = homeListState,
-                                    currentSong = player.song,
-                                    isPlaying = player.isPlaying,
-                                    title = stringResource(R.string.listen_now),
-                                    signedIn = signedIn,
-                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
-                                    onItemClick = { item, shelfTitle ->
-                                        val song = shelfSong(item)
-                                        // Hoisted because ShelfItem lives in :shared, and
-                                        // Kotlin will not smart-cast a public nullable
-                                        // property declared in another module.
-                                        val browseId = item.browseId
-                                        when {
-                                            song != null -> {
-                                                playingFromExplore = selectedHomeTab == HOME_TAB_EXPLORE
-                                                playRadio(
-                                                    song,
-                                                    QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                TAB_HOME -> {
+                                    // Resume at the saved timestamp once a previously played For You track loads.
+                                    LaunchedEffect(player.song?.videoId, player.durationMs, pendingForYouSeekMs) {
+                                        if (pendingForYouSeekMs > 0L &&
+                                            player.song?.videoId == forYouSavedSongId &&
+                                            player.durationMs > 0L
+                                        ) {
+                                            controller?.seekTo(pendingForYouSeekMs.coerceAtMost(player.durationMs))
+                                            pendingForYouSeekMs = 0L
+                                        }
+                                    }
+                                    HomeScreen(
+                                        state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
+                                        listState = homeListState,
+                                        currentSong = player.song,
+                                        isPlaying = player.isPlaying,
+                                        title = stringResource(R.string.listen_now),
+                                        signedIn = signedIn,
+                                        onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                        onItemClick = { item, shelfTitle ->
+                                            val song = shelfSong(item)
+                                            val browseId = item.browseId
+                                            when {
+                                                song != null -> {
+                                                    playingFromForYou = true
+                                                    pendingForYouSeekMs = if (
+                                                        song.videoId == forYouSavedSongId &&
+                                                        player.song?.videoId != song.videoId &&
+                                                        forYouSavedPositionMs > 0L
+                                                    ) {
+                                                        forYouSavedPositionMs
+                                                    } else {
+                                                        0L
+                                                    }
+                                                    playRadio(
+                                                        song,
+                                                        QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                                    )
+                                                }
+                                                browseId != null -> viewModel.openDetail(
+                                                    browseId = browseId,
+                                                    title = item.title,
+                                                    subtitle = item.subtitle,
+                                                    thumbnailUrl = item.thumbnailUrl,
                                                 )
                                             }
-                                            browseId != null -> viewModel.openDetail(
-                                                browseId = browseId,
-                                                title = item.title,
-                                                subtitle = item.subtitle,
-                                                thumbnailUrl = item.thumbnailUrl,
-                                            )
-                                        }
-                                    },
-                                    onItemLongPress = onShelfLongPress,
-                                    onRetry = {
-                                        selectedHomeChip?.let(viewModel::selectHomeChip) ?: viewModel.loadHome()
-                                    },
-                                    refreshing = MainViewModel.Feed.HOME in refreshing,
-                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
-                                    pullState = homePull,
-                                    contentPadding = if (selectedHomeTab == HOME_TAB_EXPLORE) {
-                                        PaddingValues(
+                                        },
+                                        onItemLongPress = onShelfLongPress,
+                                        onRetry = {
+                                            selectedHomeChip?.let(viewModel::selectHomeChip) ?: viewModel.loadHome()
+                                        },
+                                        refreshing = MainViewModel.Feed.HOME in refreshing,
+                                        onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
+                                        pullState = homePull,
+                                        contentPadding = PaddingValues(
                                             top = listPadding.calculateTopPadding(),
                                             bottom = 112.dp,
-                                        )
-                                    } else {
-                                        listPadding
-                                    },
-                                    onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
-                                    loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
-                                    chips = homeChips,
-                                    selectedChip = selectedHomeChip,
-                                    onChipSelect = if (hideHomeChips) null else { chip ->
-                                        viewModel.selectHomeChip(chip)
-                                        // The chip row is at the head of the feed; a new feed starts there.
-                                        scope.launch { homeListState.scrollToItem(0) }
-                                    },
-                                    recentlyPlayedLoading = homeRecentlyPlayedLoading && !hideRecents,
-                                    topPicks = topPicks,
-                                    topPicksLoading = topPicksLoading,
-                                    listenerName = account?.name,
-                                    // Neither shelf is drawn without its callback.
-                                    onTopPickClick = openTopPick.takeUnless { hideTopPicks },
-                                    onMoodClick = playMood.takeUnless { hideHomeMoods },
-                                    onMoodsShowAll = { navigator.push(AppRoute.Moods) },
-                                    // Nothing on Home is seen while the greeting covers it.
-                                    artworkMotion = artworkMotion,
-                                    replayYear = replayYearBadge,
-                                    homeLayout = homeLayout,
-                                    onSantaCapTap = playChristmas,
-                                    selectedHomeTab = selectedHomeTab,
-                                    playbackPosition = player.position,
-                                    playbackPositionMs = player.position.positionMs,
-                                    playbackDurationMs = player.durationMs,
-                                    lyrics = lyrics,
-                                    lyricsChecked = lyricsChecked,
-                                    isCurrentLiked = player.song?.let { likeStatusOf(it) == LikeStatus.LIKE } ?: false,
-                                    onToggleLike = { item ->
-                                        val target = player.song?.takeIf { it.videoId == item.videoId } ?: shelfSong(item)
-                                        if (target != null) toggleLikeOf(target)
-                                    },
-                                    onPlayPauseToggle = { togglePlayPause() },
-                                    onSeekTo = { controller?.seekTo(it) },
-                                    onTopPickLongPress = { pick ->
-                                        pick.browseId?.let { browseId ->
-                                            onShelfLongPress(
-                                                ShelfItem(
-                                                    title = pick.title,
-                                                    subtitle = pick.artistName.orEmpty(),
-                                                    thumbnailUrl = pick.images.firstOrNull(),
-                                                    videoId = null,
-                                                    browseId = browseId,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                )
+                                        ),
+                                        onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
+                                        loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
+                                        selectedHomeTab = HOME_TAB_EXPLORE,
+                                        playbackPosition = player.position,
+                                        playbackPositionMs = player.position.positionMs,
+                                        playbackDurationMs = player.durationMs,
+                                        lyrics = lyrics,
+                                        lyricsChecked = lyricsChecked,
+                                        isCurrentLiked = player.song?.let { likeStatusOf(it) == LikeStatus.LIKE } ?: false,
+                                        onToggleLike = { item ->
+                                            val target = player.song?.takeIf { it.videoId == item.videoId } ?: shelfSong(item)
+                                            if (target != null) toggleLikeOf(target)
+                                        },
+                                        onPlayPauseToggle = { togglePlayPause() },
+                                        onSeekTo = { controller?.seekTo(it) },
+                                        initialExplorePage = forYouSavedPage,
+                                        onExplorePageChanged = { forYouSavedPage = it },
+                                        savedExploreSongId = forYouSavedSongId,
+                                        savedExplorePositionMs = forYouSavedPositionMs,
+                                        savedExploreDurationMs = forYouSavedDurationMs,
+                                        onSaveExplorePlayback = { videoId, posMs, durMs ->
+                                            forYouSavedSongId = videoId
+                                            forYouSavedPositionMs = posMs
+                                            forYouSavedDurationMs = durMs
+                                        },
+                                    )
+                                }
                                 TAB_EXPLORE -> selectedMoodGenre?.let { category ->
                                     MoodGenrePlaylistsScreen(
                                         title = category.title,
@@ -3847,15 +3844,74 @@ private fun BitChordApp(
                                         onRetry = { viewModel.openMoodGenre(category) },
                                         contentPadding = listPadding,
                                     )
-                                } ?: ExploreScreen(
-                                    state = exploreState,
-                                    listState = exploreListState,
-                                    onCategoryClick = viewModel::openMoodGenre,
-                                    onRetry = viewModel::loadExplore,
-                                    refreshing = MainViewModel.Feed.EXPLORE in refreshing,
-                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.EXPLORE) },
-                                    pullState = explorePull,
+                                } ?: HomeScreen(
+                                    state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
+                                    listState = homeListState,
+                                    currentSong = player.song,
+                                    isPlaying = player.isPlaying,
+                                    title = stringResource(R.string.listen_now),
+                                    signedIn = signedIn,
+                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                    onItemClick = { item, shelfTitle ->
+                                        val song = shelfSong(item)
+                                        val browseId = item.browseId
+                                        when {
+                                            song != null -> {
+                                                playingFromForYou = false
+                                                playRadio(
+                                                    song,
+                                                    QueueSource(shelfTitle, PlaybackSourceType.EXPLORE),
+                                                )
+                                            }
+                                            browseId != null -> viewModel.openDetail(
+                                                browseId = browseId,
+                                                title = item.title,
+                                                subtitle = item.subtitle,
+                                                thumbnailUrl = item.thumbnailUrl,
+                                            )
+                                        }
+                                    },
+                                    onItemLongPress = onShelfLongPress,
+                                    onRetry = {
+                                        selectedHomeChip?.let(viewModel::selectHomeChip) ?: viewModel.loadHome()
+                                    },
+                                    refreshing = MainViewModel.Feed.HOME in refreshing,
+                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.HOME) },
+                                    pullState = homePull,
                                     contentPadding = listPadding,
+                                    onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
+                                    loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
+                                    chips = homeChips,
+                                    selectedChip = selectedHomeChip,
+                                    onChipSelect = if (hideHomeChips) null else { chip ->
+                                        viewModel.selectHomeChip(chip)
+                                        scope.launch { homeListState.scrollToItem(0) }
+                                    },
+                                    recentlyPlayedLoading = homeRecentlyPlayedLoading && !hideRecents,
+                                    topPicks = topPicks,
+                                    topPicksLoading = topPicksLoading,
+                                    listenerName = account?.name,
+                                    onTopPickClick = openTopPick.takeUnless { hideTopPicks },
+                                    onMoodClick = playMood.takeUnless { hideHomeMoods },
+                                    onMoodsShowAll = { navigator.push(AppRoute.Moods) },
+                                    artworkMotion = artworkMotion,
+                                    replayYear = replayYearBadge,
+                                    homeLayout = homeLayout,
+                                    onSantaCapTap = playChristmas,
+                                    selectedHomeTab = HOME_TAB_FOR_YOU,
+                                    onTopPickLongPress = { pick ->
+                                        pick.browseId?.let { browseId ->
+                                            onShelfLongPress(
+                                                ShelfItem(
+                                                    title = pick.title,
+                                                    subtitle = pick.artistName.orEmpty(),
+                                                    thumbnailUrl = pick.images.firstOrNull(),
+                                                    videoId = null,
+                                                    browseId = browseId,
+                                                ),
+                                            )
+                                        }
+                                    },
                                 )
                                 TAB_SEARCH -> SearchScreen(
                                     query = query,
@@ -4255,10 +4311,11 @@ private fun BitChordApp(
                                 HomeTopTabBar(
                                     forYouLabel = forYouLabel,
                                     exploreLabel = exploreLabel,
-                                    selectedTab = selectedHomeTab,
-                                    onSelectTab = { selectedHomeTab = it },
-                                    overDarkBackdrop = selectedHomeTab == HOME_TAB_EXPLORE,
+                                    selectedTab = HOME_TAB_FOR_YOU,
+                                    onSelectTab = {},
+                                    overDarkBackdrop = true,
                                     replayYear = replayYearBadge,
+                                    showExploreTab = false,
                                 )
                             }
                         } else {
@@ -4547,11 +4604,10 @@ private fun BitChordApp(
                         },
                     )
 
-                    // Hide the miniplayer while on the full-screen Player-style Jelajahi tab.
-                    val inHomeExplore = selectedTab == TAB_HOME &&
-                        selectedHomeTab == HOME_TAB_EXPLORE &&
+                    // Hide the miniplayer while on the full-screen Player-style Home (For You) tab.
+                    val inHomeForYou = selectedTab == TAB_HOME &&
                         route == null && detail == null && selectedMoodGenre == null
-                    val miniPlayerSong = if (inHomeExplore) null else player.song
+                    val miniPlayerSong = if (inHomeForYou) null else player.song
 
                     // Drawn before the bars so their own glass reads on top of it.
                     BottomFadeScrim(
@@ -4603,11 +4659,10 @@ private fun BitChordApp(
                     }
 
                     val expandMiniPlayer: () -> Unit = {
-                        if (playingFromExplore) {
+                        if (playingFromForYou) {
                             navigator.clear()
                             viewModel.closeMoodGenre()
                             selectedTab = TAB_HOME
-                            selectedHomeTab = HOME_TAB_EXPLORE
                         } else if (reducePlayerMotion) {
                             showNowPlaying = true
                         } else {
@@ -4633,7 +4688,7 @@ private fun BitChordApp(
                             tabs = tabs,
                             selectedIndex = selectedTab,
                             onTabSelected = onTabSelected,
-                            scrollConnection = if (inHomeExplore) exploreBarScroll else navBarScroll,
+                            scrollConnection = if (inHomeForYou) exploreBarScroll else navBarScroll,
                             song = miniPlayerSong,
                             isPlaying = player.isPlaying,
                             isLoading = playPauseBusy,
@@ -4647,7 +4702,7 @@ private fun BitChordApp(
                             controlsLocked = controlsLocked,
                             onBlockedControl = showHostOnlyNotice,
                             dock = activeDock,
-                            pull = playerSheetMotion.takeIf { !reducePlayerMotion && !playingFromExplore },
+                            pull = playerSheetMotion.takeIf { !reducePlayerMotion && !playingFromForYou },
                             modifier = Modifier.fillMaxWidth(),
                             onActiveTabTap = onActiveTabTap,
                             autoMixArtwork = miniArtwork,
@@ -4683,7 +4738,7 @@ private fun BitChordApp(
                                 controlsLocked = controlsLocked,
                                 onBlockedControl = showHostOnlyNotice,
                                 dock = activeDock,
-                                pull = playerSheetMotion.takeIf { !reducePlayerMotion && !playingFromExplore },
+                                pull = playerSheetMotion.takeIf { !reducePlayerMotion && !playingFromForYou },
                                 modifier = Modifier.fillMaxWidth(),
                                 autoMixArtwork = miniArtwork,
                             )

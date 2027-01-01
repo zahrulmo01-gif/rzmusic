@@ -267,6 +267,13 @@ fun HomeScreen(
     onToggleLike: ((ShelfItem) -> Unit)? = null,
     onPlayPauseToggle: (() -> Unit)? = null,
     onSeekTo: ((Long) -> Unit)? = null,
+    /** In-session persistence for the vertical swipeable For You feed (resets on cold app restart). */
+    initialExplorePage: Int = 0,
+    onExplorePageChanged: (Int) -> Unit = {},
+    savedExploreSongId: String? = null,
+    savedExplorePositionMs: Long = 0L,
+    savedExploreDurationMs: Long = 0L,
+    onSaveExplorePlayback: (videoId: String, positionMs: Long, durationMs: Long) -> Unit = { _, _, _ -> },
 ) {
     // Read once: the season does not turn over while Home is on screen.
     val holiday = remember { isHolidaySeason() }
@@ -318,6 +325,12 @@ fun HomeScreen(
                 onRetry = onRetry,
                 onLoadMore = onLoadMore,
                 loadingMore = loadingMore,
+                initialPage = initialExplorePage,
+                onPageChanged = onExplorePageChanged,
+                savedSongId = savedExploreSongId,
+                savedPositionMs = savedExplorePositionMs,
+                savedDurationMs = savedExploreDurationMs,
+                onSavePlayback = onSaveExplorePlayback,
             )
             // Subtle top scrim so the floating top bar tabs stay crisp over any album art.
             Box(
@@ -473,6 +486,7 @@ fun HomeTopTabBar(
     onSelectTab: (Int) -> Unit,
     overDarkBackdrop: Boolean,
     replayYear: ReplayYearBadge? = null,
+    showExploreTab: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -483,10 +497,10 @@ fun HomeTopTabBar(
     ) {
         HomeTopTabPill(
             label = forYouLabel,
-            selected = selectedTab == HOME_TAB_FOR_YOU,
+            selected = !showExploreTab || selectedTab == HOME_TAB_FOR_YOU,
             overDarkBackdrop = overDarkBackdrop,
             onClick = {
-                if (selectedTab != HOME_TAB_FOR_YOU) {
+                if (showExploreTab && selectedTab != HOME_TAB_FOR_YOU) {
                     if (HapticsSettings.enabled) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
@@ -494,19 +508,21 @@ fun HomeTopTabBar(
                 }
             },
         )
-        HomeTopTabPill(
-            label = exploreLabel,
-            selected = selectedTab == HOME_TAB_EXPLORE,
-            overDarkBackdrop = overDarkBackdrop,
-            onClick = {
-                if (selectedTab != HOME_TAB_EXPLORE) {
-                    if (HapticsSettings.enabled) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (showExploreTab) {
+            HomeTopTabPill(
+                label = exploreLabel,
+                selected = selectedTab == HOME_TAB_EXPLORE,
+                overDarkBackdrop = overDarkBackdrop,
+                onClick = {
+                    if (selectedTab != HOME_TAB_EXPLORE) {
+                        if (HapticsSettings.enabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSelectTab(HOME_TAB_EXPLORE)
                     }
-                    onSelectTab(HOME_TAB_EXPLORE)
-                }
-            },
-        )
+                },
+            )
+        }
         if (replayYear != null) {
             Spacer(Modifier.width(2.dp))
             ReplayYearButton(replayYear, height = 26.dp)
@@ -582,6 +598,12 @@ private fun ExploreVerticalFeed(
     onRetry: () -> Unit,
     onLoadMore: (() -> Unit)?,
     loadingMore: Boolean,
+    initialPage: Int = 0,
+    onPageChanged: (Int) -> Unit = {},
+    savedSongId: String? = null,
+    savedPositionMs: Long = 0L,
+    savedDurationMs: Long = 0L,
+    onSavePlayback: (videoId: String, positionMs: Long, durationMs: Long) -> Unit = { _, _, _ -> },
 ) {
     var showFullLyrics by rememberSaveable { mutableStateOf(false) }
     var currentCanvas by remember(currentSong?.videoId) { mutableStateOf<CanvasArtwork?>(null) }
@@ -633,11 +655,14 @@ private fun ExploreVerticalFeed(
                         MessageState(stringResource(Res.string.recommendations_empty))
                     }
                 } else {
-                    val pagerState = rememberPagerState(pageCount = { trackEntries.size })
+                    val safeInitialPage = initialPage.coerceIn(0, trackEntries.lastIndex)
+                    val pagerState = rememberPagerState(initialPage = safeInitialPage, pageCount = { trackEntries.size })
                     val scope = rememberCoroutineScope()
                     val latestEntries by rememberUpdatedState(trackEntries)
                     val latestOnItemClick by rememberUpdatedState(onItemClick)
                     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+                    val latestOnPageChanged by rememberUpdatedState(onPageChanged)
+                    val latestOnSavePlayback by rememberUpdatedState(onSavePlayback)
                     val isCurrentTrack = trackEntries.map { it.first }.playingItemMatcher(currentSong)
 
                     // Trigger pagination when swiping near the bottom of loaded tracks.
@@ -649,20 +674,33 @@ private fun ExploreVerticalFeed(
                         }
                     }
 
-                    // Auto-play the new song when the user swipes to another card.
-                    var lastSettledPage by rememberSaveable { mutableIntStateOf(pagerState.settledPage) }
+                    // Auto-play the new song ONLY when the user swipes to a different card.
+                    // Initialized to the restored initialPage so returning to Home never restarts playback.
+                    var lastSettledPage by remember { mutableIntStateOf(pagerState.settledPage) }
                     LaunchedEffect(pagerState) {
                         snapshotFlow { pagerState.settledPage }.collect { settled ->
                             if (settled != lastSettledPage) {
                                 lastSettledPage = settled
+                                latestOnPageChanged(settled)
                                 val entry = latestEntries.getOrNull(settled) ?: return@collect
                                 latestOnItemClick(entry.first, entry.second)
                             }
                         }
                     }
 
+                    // Save the active song and its playback timestamp in session memory.
+                    LaunchedEffect(pagerState.settledPage, currentSong?.videoId, playbackPositionMs, playbackDurationMs) {
+                        val page = pagerState.settledPage
+                        latestOnPageChanged(page)
+                        val entry = trackEntries.getOrNull(page) ?: return@LaunchedEffect
+                        val videoId = entry.first.videoId ?: return@LaunchedEffect
+                        if (isCurrentTrack(entry.first)) {
+                            latestOnSavePlayback(videoId, playbackPositionMs, playbackDurationMs)
+                        }
+                    }
+
                     // Auto-swipe to the next song when the current song reaches its end.
-                    var lastAutoAdvancedKey by rememberSaveable { mutableStateOf("") }
+                    var lastAutoAdvancedKey by remember { mutableStateOf("") }
                     LaunchedEffect(pagerState.settledPage, currentSong?.videoId, playbackPositionMs, playbackDurationMs, trackEntries.size) {
                         val page = pagerState.settledPage
                         val entry = trackEntries.getOrNull(page) ?: return@LaunchedEffect
@@ -685,6 +723,7 @@ private fun ExploreVerticalFeed(
                     ) { page ->
                         val (item, shelfTitle) = trackEntries[page]
                         val isCurrent = isCurrentTrack(item)
+                        val isSavedMatch = !isCurrent && item.videoId != null && item.videoId == savedSongId
                         ExploreSongPage(
                             item = item,
                             isCurrent = isCurrent,
@@ -692,8 +731,16 @@ private fun ExploreVerticalFeed(
                             isLiked = isCurrent && isCurrentLiked,
                             canvas = if (isCurrent) currentCanvas else null,
                             playbackPosition = playbackPosition,
-                            positionMs = if (isCurrent) playbackPositionMs else 0L,
-                            durationMs = if (isCurrent) playbackDurationMs else 0L,
+                            positionMs = when {
+                                isCurrent -> playbackPositionMs
+                                isSavedMatch -> savedPositionMs
+                                else -> 0L
+                            },
+                            durationMs = when {
+                                isCurrent -> playbackDurationMs
+                                isSavedMatch -> savedDurationMs
+                                else -> 0L
+                            },
                             lyrics = if (isCurrent) lyrics else null,
                             lyricsChecked = if (isCurrent) lyricsChecked else true,
                             canPrev = page > 0,
