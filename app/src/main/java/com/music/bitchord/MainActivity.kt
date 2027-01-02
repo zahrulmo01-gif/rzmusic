@@ -1340,9 +1340,10 @@ private fun BitChordApp(
                 forYouSavedSongId = active.videoId
                 forYouSavedPositionMs = player.position.positionMs
                 forYouSavedDurationMs = player.durationMs
-                forYouSavedLyrics = lyrics
+                if (!lyrics.isNullOrEmpty()) {
+                    forYouSavedLyrics = lyrics
+                }
             }
-            controller?.pause()
         }
         wasOnForYouSurface = onForYouSurface
     }
@@ -3828,7 +3829,9 @@ private fun BitChordApp(
                                             val target = player.song?.takeIf { it.videoId == item.videoId } ?: shelfSong(item)
                                             if (target != null) toggleLikeOf(target)
                                         },
-                                        onPlayPauseToggle = { togglePlayPause() },
+                                        onPlayPauseToggle = {
+                                            if (playingFromForYou) togglePlayPause()
+                                        },
                                         onSeekTo = { controller?.seekTo(it) },
                                         initialExplorePage = forYouSavedPage,
                                         onExplorePageChanged = { forYouSavedPage = it },
@@ -4308,6 +4311,7 @@ private fun BitChordApp(
                         // circles over the shared gradient — no full-width pane.
                         transparentBackdrop = true,
                         artworkPageChrome = true,
+                        floatingActions = isReleaseDetail || route != null || detail != null,
                         backButtonHazeState = hazeState,
                         trailingTitle = if (detail != null && detailActiveShelf != null) detail.title else null,
                         // Search has no large in-list header to hand the title back to —

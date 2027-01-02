@@ -91,7 +91,9 @@ import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
@@ -855,11 +857,24 @@ private fun ExploreVerticalFeed(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    IconButton(onClick = { showFullLyrics = false }) {
+                                    IconButton(
+                                        onClick = {
+                                            if (isCurrentTrack(activeItem) && onPlayPauseToggle != null) {
+                                                onPlayPauseToggle()
+                                            } else {
+                                                onItemClick(activeItem, activeEntry.second)
+                                            }
+                                        },
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Close,
+                                            imageVector = if (isCurrentTrack(activeItem) && isPlaying) {
+                                                Icons.Rounded.Pause
+                                            } else {
+                                                Icons.Rounded.PlayArrow
+                                            },
                                             contentDescription = null,
                                             tint = Color.White,
+                                            modifier = Modifier.size(30.dp),
                                         )
                                     }
                                 }
@@ -876,6 +891,32 @@ private fun ExploreVerticalFeed(
                                         .fillMaxWidth()
                                         .weight(1f),
                                 )
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .clickable { showFullLyrics = false }
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "Sembunyikan Lirik",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                        ),
+                                        color = Color.White,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -917,7 +958,28 @@ private fun ExploreSongPage(
     val palette = rememberArtworkColors(artModel)
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    val livePositionMs = playbackPosition?.takeIf { isCurrent }?.let { rememberLyricPlayhead(it).positionMs } ?: positionMs
+    val reportedPositionMs = playbackPosition?.takeIf { isCurrent }?.let { rememberLyricPlayhead(it).positionMs } ?: positionMs
+    var smoothPositionMs by remember(trackKey) { mutableLongStateOf(reportedPositionMs) }
+    LaunchedEffect(trackKey, isCurrent, isPlaying, reportedPositionMs) {
+        if (!isCurrent || !isPlaying) {
+            smoothPositionMs = reportedPositionMs
+            return@LaunchedEffect
+        }
+        if (kotlin.math.abs(smoothPositionMs - reportedPositionMs) > 600L) {
+            smoothPositionMs = reportedPositionMs
+        }
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val deltaMs = ((frameNanos - lastNanos) / 1_000_000L).coerceIn(0L, 100L)
+                    smoothPositionMs += deltaMs
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+    val livePositionMs = if (isCurrent && isPlaying) smoothPositionMs else reportedPositionMs
     val shownPositionMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else livePositionMs
     val progress = if (dragging) {
         dragFraction
@@ -927,8 +989,17 @@ private fun ExploreSongPage(
         0f
     }
 
-    // Current + next synced lyric lines and running sweep progress driven by the real Player playhead.
-    val activeLyricState: Triple<String, String, Float>? = if (!hasTrackState || lyrics.isNullOrEmpty()) {
+    // Intro dots before the first synced lyric line begins.
+    val firstLyricLine = if (hasTrackState && !lyrics.isNullOrEmpty()) lyrics.first() else null
+    val inIntroGap = firstLyricLine != null && firstLyricLine.timeMs > 500L && livePositionMs < firstLyricLine.timeMs
+    val introProgress = if (inIntroGap && firstLyricLine != null) {
+        (livePositionMs.toFloat() / firstLyricLine.timeMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    // Current + next synced lyric lines and smooth running sweep progress.
+    val activeLyricState: Triple<String, String, Float>? = if (!hasTrackState || lyrics.isNullOrEmpty() || inIntroGap) {
         null
     } else {
         val activeIndex = lyrics.indexOfLast { it.timeMs <= livePositionMs }.coerceAtLeast(0)
@@ -1036,53 +1107,53 @@ private fun ExploreSongPage(
                     bottom = bottomPadding + 8.dp,
                 ),
         ) {
-            // Always-visible enlarged 2-line running synced lyric preview ABOVE the title.
+            // Always-visible enlarged 2-line running synced lyric preview (with intro dots) ABOVE the title.
             val loadingText = stringResource(Res.string.lyrics_loading_short)
             val unavailableText = stringResource(Res.string.lyrics_unavailable_short)
+            val canOpenLyrics = hasTrackState && (activeLyricState != null || inIntroGap)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 14.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(enabled = hasTrackState && activeLyricState != null, onClick = onOpenFullLyrics)
+                    .clickable(enabled = canOpenLyrics, onClick = onOpenFullLyrics)
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (hasTrackState && activeLyricState != null) {
-                    val (currentLine, nextLine, sweep) = activeLyricState
-                    val sweepStop = sweep.coerceIn(0.01f, 0.99f)
-                    val runningBrush = Brush.horizontalGradient(
-                        0.0f to Color.White,
-                        sweepStop to Color.White,
-                        (sweepStop + 0.08f).coerceAtMost(1f) to Color.White.copy(alpha = 0.42f),
-                        1.0f to Color.White.copy(alpha = 0.42f),
-                    )
-                    AnimatedContent(
-                        targetState = currentLine to nextLine,
-                        transitionSpec = {
-                            (slideInVertically { it / 2 } + fadeIn()) togetherWith
-                                (slideOutVertically { -it / 2 } + fadeOut())
-                        },
-                        label = "exploreLyricPair",
-                        modifier = Modifier.weight(1f),
-                    ) { (line1, line2) ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                when {
+                    inIntroGap && firstLyricLine != null -> {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            ) {
+                                repeat(3) { idx ->
+                                    val dotStart = idx / 3f
+                                    val dotEnd = (idx + 1) / 3f
+                                    val dotFill = ((introProgress - dotStart) / (dotEnd - dotStart)).coerceIn(0f, 1f)
+                                    val dotAlpha = 0.28f + 0.72f * dotFill
+                                    val dotScale = 0.82f + 0.24f * dotFill
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .graphicsLayer {
+                                                scaleX = dotScale
+                                                scaleY = dotScale
+                                            }
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = dotAlpha)),
+                                    )
+                                }
+                            }
                             Text(
-                                text = line1,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 20.sp,
-                                    lineHeight = 25.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    brush = runningBrush,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = line2.ifBlank { " " },
+                                text = firstLyricLine.text.ifBlank { " " },
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 16.sp,
-                                    lineHeight = 21.sp,
+                                    fontSize = 18.sp,
+                                    lineHeight = 24.sp,
                                     fontWeight = FontWeight.Medium,
                                 ),
                                 color = Color.White.copy(alpha = 0.56f),
@@ -1091,38 +1162,84 @@ private fun ExploreSongPage(
                             )
                         }
                     }
-                } else {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = if (isCurrent && !lyricsChecked) loadingText else unavailableText,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.sp,
-                                lineHeight = 20.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = Color.White.copy(alpha = 0.56f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    hasTrackState && activeLyricState != null -> {
+                        val (currentLine, nextLine, sweep) = activeLyricState
+                        val softStart = (sweep - 0.04f).coerceIn(0.0f, 0.96f)
+                        val softEnd = (sweep + 0.14f).coerceIn(softStart + 0.02f, 1.0f)
+                        val runningBrush = Brush.horizontalGradient(
+                            0.0f to Color.White,
+                            softStart to Color.White,
+                            softEnd to Color.White.copy(alpha = 0.42f),
+                            1.0f to Color.White.copy(alpha = 0.42f),
                         )
-                        Text(
-                            text = " ",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 15.sp,
-                                lineHeight = 20.sp,
-                            ),
-                            maxLines = 1,
-                        )
+                        AnimatedContent(
+                            targetState = currentLine to nextLine,
+                            transitionSpec = {
+                                (slideInVertically { it / 2 } + fadeIn()) togetherWith
+                                    (slideOutVertically { -it / 2 } + fadeOut())
+                            },
+                            label = "exploreLyricPair",
+                            modifier = Modifier.weight(1f),
+                        ) { (line1, line2) ->
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(
+                                    text = line1,
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontSize = 24.sp,
+                                        lineHeight = 30.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        brush = runningBrush,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = line2.ifBlank { " " },
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 18.sp,
+                                        lineHeight = 24.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = Color.White.copy(alpha = 0.56f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(
+                                text = if (isCurrent && !lyricsChecked) loadingText else unavailableText,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 17.sp,
+                                    lineHeight = 22.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = Color.White.copy(alpha = 0.56f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = " ",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 17.sp,
+                                    lineHeight = 22.sp,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = if (hasTrackState && activeLyricState != null) 0.72f else 0.30f),
-                    modifier = Modifier.size(22.dp),
+                    tint = Color.White.copy(alpha = if (canOpenLyrics) 0.75f else 0.30f),
+                    modifier = Modifier.size(24.dp),
                 )
             }
 

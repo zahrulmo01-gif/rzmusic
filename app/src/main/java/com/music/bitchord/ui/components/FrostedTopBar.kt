@@ -181,6 +181,8 @@ fun FrostedTopBar(
     accessory: (@Composable () -> Unit)? = null,
     /** Unboxed leading content aligned horizontally with [actions] (e.g. Home's top tabs). */
     leading: (@Composable () -> Unit)? = null,
+    /** Whether to wrap [actions] in a floating glass pill surface. */
+    floatingActions: Boolean = true,
     actions: @Composable () -> Unit = {},
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -340,7 +342,7 @@ fun FrostedTopBar(
                     }
                     Spacer(Modifier.width(ACCESSORY_GAP))
                 }
-                if (useFloatingChrome) {
+                if (useFloatingChrome && floatingActions) {
                     ArtworkPageActions(hazeState = backButtonHazeState, content = actions)
                 } else {
                     actions()
