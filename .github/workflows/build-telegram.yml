@@ -45,7 +45,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Slim Release APK
-        run: ./gradlew :app:assembleProdRelease -Pbitchord.bundleWear=false -Pbitchord.arm64Only=true -x lintVitalProdRelease -x lintVitalAnalyzeProdRelease -x lintVitalAnalyzeRelease --no-daemon
+        run: ./gradlew :app:assembleProdRelease -Pbitchord.bundleWear=false -Pbitchord.arm64Only=true -PappVersionCode=$((48 + GITHUB_RUN_NUMBER)) -PappVersionName="1.12.${{ github.run_number }}" -x lintVitalProdRelease -x lintVitalAnalyzeProdRelease -x lintVitalAnalyzeRelease --no-daemon
 
       - name: Upload APK Artifact
         if: success()
@@ -60,19 +60,21 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
+          RUN_NUM: ${{ github.run_number }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          APK_FILE=$(ls -1 app/build/outputs/apk/prod/release/*arm64-v8a*.apk 2>/dev/null | head -n 1)
-          if [ -z "$APK_FILE" ]; then
-            APK_FILE=$(ls -1 app/build/outputs/apk/prod/release/*.apk | head -n 1)
+          APK_SRC=$(ls -1 app/build/outputs/apk/prod/release/*arm64-v8a*.apk 2>/dev/null | head -n 1)
+          if [ -z "$APK_SRC" ]; then
+            APK_SRC=$(ls -1 app/build/outputs/apk/prod/release/*.apk | head -n 1)
           fi
-          APK_SIZE=$(du -h "$APK_FILE" | cut -f1)
-          APK_NAME=$(basename "$APK_FILE")
-          SIZE_BYTES=$(stat -c%s "$APK_FILE")
+          APK_NAME="RZMusic-v1.12.${RUN_NUM}.apk"
+          cp "$APK_SRC" "$APK_NAME"
+          APK_SIZE=$(du -h "$APK_NAME" | cut -f1)
+          SIZE_BYTES=$(stat -c%s "$APK_NAME")
           LIMIT_BYTES=$((49 * 1024 * 1024))
           if [ "$SIZE_BYTES" -le "$LIMIT_BYTES" ]; then
-            curl -f -s -F document=@"$APK_FILE" \
-                 -F caption="✅ Build RZ Music berhasil!
+            curl -f -s -F document=@"$APK_NAME" \
+                 -F caption="✅ Build RZ Music v1.12.${RUN_NUM} berhasil!
           File: ${APK_NAME} (${APK_SIZE})
           Commit: ${COMMIT_MSG}" \
                  "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument?chat_id=${TELEGRAM_CHAT_ID}"
@@ -80,7 +82,7 @@ jobs:
             curl -f -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
                  -d chat_id="${TELEGRAM_CHAT_ID}" \
                  -d parse_mode="HTML" \
-                 --data-urlencode "text=✅ Build RZ Music berhasil!
+                 --data-urlencode "text=✅ Build RZ Music v1.12.${RUN_NUM} berhasil!
           File: ${APK_NAME} (${APK_SIZE})
           Commit: ${COMMIT_MSG}
           Download Artifact:
