@@ -95,6 +95,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameNanos
+import com.music.bitchord.ui.player.PlayerBackHandler
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
@@ -677,12 +678,10 @@ private fun ExploreVerticalFeed(
                         MessageState(stringResource(Res.string.recommendations_empty))
                     }
                 } else {
-                    val restoredPage = remember(trackEntries, savedSongId, currentSong?.videoId, initialPage) {
+                    val restoredPage = remember(savedSongId, initialPage, trackEntries.size) {
                         val bySaved = savedSongId?.let { id -> trackEntries.indexOfFirst { it.first.videoId == id } } ?: -1
-                        val byCurrent = currentSong?.videoId?.let { id -> trackEntries.indexOfFirst { it.first.videoId == id } } ?: -1
                         when {
                             bySaved >= 0 -> bySaved
-                            byCurrent >= 0 -> byCurrent
                             else -> initialPage.coerceIn(0, trackEntries.lastIndex)
                         }
                     }
@@ -704,12 +703,11 @@ private fun ExploreVerticalFeed(
                         }
                     }
 
-                    // Auto-play the new song ONLY when the user swipes to a different card.
-                    // Initialized to the restored page so returning to Home never restarts playback.
-                    var lastSettledPage by remember { mutableIntStateOf(pagerState.settledPage) }
+                    // Auto-play ONLY when the user manually swipes to a different page.
+                    var lastSettledPage by remember { mutableIntStateOf(restoredPage) }
                     LaunchedEffect(pagerState) {
                         snapshotFlow { pagerState.settledPage }.collect { settled ->
-                            if (settled != lastSettledPage) {
+                            if (settled != lastSettledPage && !pagerState.isScrollInProgress) {
                                 lastSettledPage = settled
                                 latestOnPageChanged(settled)
                                 val entry = latestEntries.getOrNull(settled) ?: return@collect
@@ -805,6 +803,11 @@ private fun ExploreVerticalFeed(
                             onSeekTo = onSeekTo,
                             onMoreClick = onItemLongPress?.let { handler -> { handler(item) } },
                         )
+                    }
+
+                    // Back button closes full lyrics overlay first instead of closing the app.
+                    PlayerBackHandler(enabled = showFullLyrics) {
+                        showFullLyrics = false
                     }
 
                     // Full-screen synced lyrics overlay opened when tapping the 2-line preview.
@@ -990,9 +993,9 @@ private fun ExploreSongPage(
         0f
     }
 
-    // Intro dots before the first synced lyric line begins.
+    // Intro dots before the first synced lyric line begins (mirrors full lyrics overlay).
     val firstLyricLine = if (hasTrackState && !lyrics.isNullOrEmpty()) lyrics.first() else null
-    val inIntroGap = firstLyricLine != null && firstLyricLine.timeMs > 500L && livePositionMs < firstLyricLine.timeMs
+    val inIntroGap = firstLyricLine != null && firstLyricLine.timeMs > 200L && livePositionMs < firstLyricLine.timeMs
     val introProgress = if (inIntroGap && firstLyricLine != null) {
         (livePositionMs.toFloat() / firstLyricLine.timeMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
     } else {
@@ -1128,7 +1131,7 @@ private fun ExploreSongPage(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(vertical = 6.dp),
                             ) {
@@ -1137,10 +1140,10 @@ private fun ExploreSongPage(
                                     val dotEnd = (idx + 1) / 3f
                                     val dotFill = ((introProgress - dotStart) / (dotEnd - dotStart)).coerceIn(0f, 1f)
                                     val dotAlpha = 0.28f + 0.72f * dotFill
-                                    val dotScale = 0.82f + 0.24f * dotFill
+                                    val dotScale = 0.84f + 0.24f * dotFill
                                     Box(
                                         modifier = Modifier
-                                            .size(12.dp)
+                                            .size(13.dp)
                                             .graphicsLayer {
                                                 scaleX = dotScale
                                                 scaleY = dotScale

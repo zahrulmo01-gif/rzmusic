@@ -1331,6 +1331,8 @@ private fun BitChordApp(
     var forYouSavedLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
     var pendingForYouSeekMs by remember { mutableLongStateOf(0L) }
     var playingFromForYou by remember { mutableStateOf(false) }
+    var forYouSessionItems by remember { mutableStateOf<List<ShelfItem>>(emptyList()) }
+    var forYouAutoPlayedOnLaunch by remember { mutableStateOf(false) }
     val onForYouSurface = selectedTab == TAB_HOME &&
         route == null && detail == null && selectedMoodGenre == null
     var wasOnForYouSurface by remember { mutableStateOf(onForYouSurface) }
@@ -3755,6 +3757,51 @@ private fun BitChordApp(
                                 )
                             } else when ((destination as? AppDestination.Tab)?.index ?: selectedTab) {
                                 TAB_HOME -> {
+                                    // Build an append-only session queue for Untuk kamu, excluding recent/terbaru/history shelves
+                                    // so refreshing Home never randomly reorders or swaps cards.
+                                    LaunchedEffect(visibleHomeState) {
+                                        val loaded = (visibleHomeState as? UiState.Success)?.data ?: return@LaunchedEffect
+                                        val existingIds = forYouSessionItems.mapNotNullTo(HashSet()) { it.videoId }
+                                        val nonRecent = loaded.filterNot { isRecentOrHistoryShelf(it.title) }
+                                        val sourceShelves = if (nonRecent.isNotEmpty()) nonRecent else loaded
+                                        val additions = buildList {
+                                            sourceShelves.forEach { shelf ->
+                                                shelf.items.forEach { item ->
+                                                    val id = item.videoId
+                                                    if (id != null && existingIds.add(id)) {
+                                                        add(item)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (additions.isNotEmpty()) {
+                                            forYouSessionItems = forYouSessionItems + additions
+                                        }
+                                    }
+
+                                    // Auto-play the first track once on cold app launch when starting on Untuk kamu.
+                                    LaunchedEffect(forYouSessionItems, onForYouSurface, controller) {
+                                        if (!forYouAutoPlayedOnLaunch &&
+                                            onForYouSurface &&
+                                            controller != null &&
+                                            player.song == null &&
+                                            forYouSessionItems.isNotEmpty()
+                                        ) {
+                                            val firstItem = forYouSessionItems.first()
+                                            val firstSong = shelfSong(firstItem)
+                                            if (firstSong != null) {
+                                                forYouAutoPlayedOnLaunch = true
+                                                forYouSavedPage = 0
+                                                forYouSavedSongId = firstSong.videoId
+                                                playingFromForYou = true
+                                                playRadio(
+                                                    firstSong,
+                                                    QueueSource("Untuk kamu", PlaybackSourceType.HOME),
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     // Resume at the saved timestamp once a previously played For You track loads.
                                     LaunchedEffect(player.song?.videoId, player.durationMs, pendingForYouSeekMs) {
                                         if (pendingForYouSeekMs > 0L &&
@@ -3765,8 +3812,14 @@ private fun BitChordApp(
                                             pendingForYouSeekMs = 0L
                                         }
                                     }
+                                    val lockedForYouState: UiState<List<HomeShelf>> =
+                                        if (forYouSessionItems.isNotEmpty()) {
+                                            UiState.Success(listOf(HomeShelf(title = "Untuk kamu", items = forYouSessionItems)))
+                                        } else {
+                                            if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState
+                                        }
                                     HomeScreen(
-                                        state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
+                                        state = lockedForYouState,
                                         listState = homeListState,
                                         currentSong = if (playingFromForYou) player.song else null,
                                         isPlaying = playingFromForYou && player.isPlaying,
@@ -4635,8 +4688,9 @@ private fun BitChordApp(
                                         },
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Search,
+                                            imageVector = BitChordIcons.TabSearch,
                                             contentDescription = stringResource(R.string.search),
+                                            modifier = Modifier.size(25.dp),
                                             tint = if (selectedTab == TAB_HOME && route == null && detail == null && selectedMoodGenre == null) {
                                                 Color.White
                                             } else {
@@ -6987,6 +7041,23 @@ private const val TAB_EXPLORE = 1
 private const val TAB_LIBRARY = 2
 private const val TAB_ME = 3
 private const val TAB_SEARCH = 4
+
+private fun isRecentOrHistoryShelf(title: String): Boolean {
+    val lower = title.lowercase()
+    return lower.contains("listen again") ||
+        lower.contains("dengarkan lagi") ||
+        lower.contains("terbaru") ||
+        lower.contains("baru saja") ||
+        lower.contains("recently") ||
+        lower.contains("recent") ||
+        lower.contains("history") ||
+        lower.contains("riwayat") ||
+        lower.contains("latest") ||
+        lower.contains("new release") ||
+        lower.contains("rilis baru") ||
+        lower.contains("putar lagi") ||
+        lower.contains("terakhir")
+}
 
 @Composable
 private fun ProfileMeScreen(
