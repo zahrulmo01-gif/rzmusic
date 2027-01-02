@@ -3762,13 +3762,23 @@ private fun BitChordApp(
                                     LaunchedEffect(visibleHomeState) {
                                         val loaded = (visibleHomeState as? UiState.Success)?.data ?: return@LaunchedEffect
                                         val existingIds = forYouSessionItems.mapNotNullTo(HashSet()) { it.videoId }
-                                        val nonRecent = loaded.filterNot { isRecentOrHistoryShelf(it.title) }
-                                        val sourceShelves = if (nonRecent.isNotEmpty()) nonRecent else loaded
+                                        val eligibleShelves = loaded
+                                            .filterNot { isRecentOrHistoryShelf(it.title) || isVideoShelf(it.title) }
+                                            .sortedBy { forYouShelfPriority(it.title) }
+                                        val sourceShelves = if (eligibleShelves.isNotEmpty()) {
+                                            eligibleShelves
+                                        } else {
+                                            loaded.filterNot { isVideoShelf(it.title) }
+                                        }
                                         val additions = buildList {
                                             sourceShelves.forEach { shelf ->
                                                 shelf.items.forEach { item ->
                                                     val id = item.videoId
-                                                    if (id != null && existingIds.add(id)) {
+                                                    if (id != null &&
+                                                        !item.isVideo &&
+                                                        !isMusicVideoTitle(item.title) &&
+                                                        existingIds.add(id)
+                                                    ) {
                                                         add(item)
                                                     }
                                                 }
@@ -7057,6 +7067,66 @@ private fun isRecentOrHistoryShelf(title: String): Boolean {
         lower.contains("rilis baru") ||
         lower.contains("putar lagi") ||
         lower.contains("terakhir")
+}
+
+private fun isVideoShelf(title: String): Boolean {
+    val lower = title.lowercase()
+    return lower.contains("music video") ||
+        lower.contains("video musik") ||
+        lower.contains("videos") ||
+        lower.contains("video") ||
+        lower.contains("live performance") ||
+        lower.contains("penampilan live")
+}
+
+private fun isMusicVideoTitle(title: String): Boolean {
+    val lower = title.lowercase()
+    return lower.contains("official music video") ||
+        lower.contains("official video") ||
+        lower.contains("music video") ||
+        lower.contains("(mv)") ||
+        lower.contains("[mv]") ||
+        lower.contains("video musik") ||
+        lower.contains("official mv")
+}
+
+private fun forYouShelfPriority(title: String): Int {
+    val lower = title.lowercase()
+    return when {
+        // Tier 0: Personalized taste & frequently played style recommendations
+        lower.contains("quick picks") ||
+            lower.contains("pilihan cepat") ||
+            lower.contains("mixed for you") ||
+            lower.contains("mix untuk") ||
+            lower.contains("untuk kamu") ||
+            lower.contains("for you") ||
+            lower.contains("supermix") ||
+            lower.contains("your mix") ||
+            lower.contains("recommended") ||
+            lower.contains("rekomendasi") ||
+            lower.contains("based on") ||
+            lower.contains("karena") ||
+            lower.contains("similar") ||
+            lower.contains("mirip") ||
+            lower.contains("favorit") ||
+            lower.contains("disukai") ||
+            lower.contains("discover") ||
+            lower.contains("vibe") ||
+            lower.contains("mood") -> 0
+        // Tier 1: Popular, trending, hits & charts music
+        lower.contains("populer") ||
+            lower.contains("popular") ||
+            lower.contains("trending") ||
+            lower.contains("sedang tren") ||
+            lower.contains("hits") ||
+            lower.contains("top") ||
+            lower.contains("chart") ||
+            lower.contains("tangga lagu") ||
+            lower.contains("viral") ||
+            lower.contains("teratas") -> 1
+        // Tier 2: Other non-recent audio shelves
+        else -> 2
+    }
 }
 
 @Composable
