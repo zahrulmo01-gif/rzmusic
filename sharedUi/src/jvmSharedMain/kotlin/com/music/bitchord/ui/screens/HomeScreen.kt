@@ -145,6 +145,11 @@ import com.music.bitchord.ui.player.rememberArtworkColors
 import com.music.bitchord.ui.player.rememberLyricPlayhead
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -152,6 +157,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.delay
 import com.music.bitchord.ui.components.CAP_BRIM_X
 import com.music.bitchord.ui.components.CAP_BRIM_Y
 import com.music.bitchord.ui.components.CAP_BRIM_WIDTH
@@ -495,20 +501,30 @@ fun HomeTopTabBar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HomeTopTabPill(
-            label = forYouLabel,
-            selected = !showExploreTab || selectedTab == HOME_TAB_FOR_YOU,
-            overDarkBackdrop = overDarkBackdrop,
-            onClick = {
-                if (showExploreTab && selectedTab != HOME_TAB_FOR_YOU) {
-                    if (HapticsSettings.enabled) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (!showExploreTab) {
+            Text(
+                text = forYouLabel,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                ),
+                color = if (overDarkBackdrop) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        } else {
+            HomeTopTabPill(
+                label = forYouLabel,
+                selected = selectedTab == HOME_TAB_FOR_YOU,
+                overDarkBackdrop = overDarkBackdrop,
+                onClick = {
+                    if (selectedTab != HOME_TAB_FOR_YOU) {
+                        if (HapticsSettings.enabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSelectTab(HOME_TAB_FOR_YOU)
                     }
-                    onSelectTab(HOME_TAB_FOR_YOU)
-                }
-            },
-        )
-        if (showExploreTab) {
+                },
+            )
             HomeTopTabPill(
                 label = exploreLabel,
                 selected = selectedTab == HOME_TAB_EXPLORE,
@@ -902,14 +918,20 @@ private fun ExploreSongPage(
         0f
     }
 
-    // Current + next synced lyric lines driven by the real Player lyric playhead.
-    val activeLyricPair: Pair<String, String>? = if (!isCurrent || lyrics.isNullOrEmpty()) {
+    // Current + next synced lyric lines and running sweep progress driven by the real Player playhead.
+    val activeLyricState: Triple<String, String, Float>? = if (!isCurrent || lyrics.isNullOrEmpty()) {
         null
     } else {
         val activeIndex = lyrics.indexOfLast { it.timeMs <= livePositionMs }.coerceAtLeast(0)
-        val current = lyrics.getOrNull(activeIndex)?.text.orEmpty()
-        val next = lyrics.getOrNull(activeIndex + 1)?.text.orEmpty()
-        if (current.isBlank() && next.isBlank()) null else current to next
+        val activeLine = lyrics.getOrNull(activeIndex)
+        val nextLine = lyrics.getOrNull(activeIndex + 1)
+        val current = activeLine?.text.orEmpty()
+        val next = nextLine?.text.orEmpty()
+        val startMs = activeLine?.timeMs ?: 0L
+        val endMs = activeLine?.sungUntilMs ?: nextLine?.timeMs ?: (startMs + 3_500L)
+        val span = (endMs - startMs).coerceAtLeast(400L).toFloat()
+        val sweep = ((livePositionMs - startMs).toFloat() / span).coerceIn(0f, 1f)
+        if (current.isBlank() && next.isBlank()) null else Triple(current, next, sweep)
     }
 
     val mediaModifier = Modifier
@@ -954,7 +976,7 @@ private fun ExploreSongPage(
             )
         }
 
-        // Centered Play button shown ONLY when paused; hidden completely while playing.
+        // Centered Play icon shown ONLY when paused, with NO background circle.
         AnimatedVisibility(
             visible = !isPlaying,
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
@@ -970,20 +992,12 @@ private fun ExploreSongPage(
                     .clickable(onClick = onPlayPause),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(44.dp),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(64.dp),
+                )
             }
         }
 
@@ -1064,7 +1078,7 @@ private fun ExploreSongPage(
                 }
             }
 
-            // Always-visible 2-line rolling synced lyric preview (current + next line).
+            // Always-visible 2-line running synced lyric preview (current line sweeps + next line below).
             val loadingText = stringResource(Res.string.lyrics_loading_short)
             val unavailableText = stringResource(Res.string.lyrics_unavailable_short)
             Row(
@@ -1076,36 +1090,44 @@ private fun ExploreSongPage(
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isCurrent && activeLyricPair != null) {
+                if (isCurrent && activeLyricState != null) {
+                    val (currentLine, nextLine, sweep) = activeLyricState
+                    val sweepStop = sweep.coerceIn(0.01f, 0.99f)
+                    val runningBrush = Brush.horizontalGradient(
+                        0.0f to Color.White,
+                        sweepStop to Color.White,
+                        (sweepStop + 0.08f).coerceAtMost(1f) to Color.White.copy(alpha = 0.42f),
+                        1.0f to Color.White.copy(alpha = 0.42f),
+                    )
                     AnimatedContent(
-                        targetState = activeLyricPair,
+                        targetState = currentLine to nextLine,
                         transitionSpec = {
                             (slideInVertically { it / 2 } + fadeIn()) togetherWith
                                 (slideOutVertically { -it / 2 } + fadeOut())
                         },
                         label = "exploreLyricPair",
                         modifier = Modifier.weight(1f),
-                    ) { (currentLine, nextLine) ->
+                    ) { (line1, line2) ->
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = currentLine,
+                                text = line1,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 14.sp,
                                     lineHeight = 19.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    brush = runningBrush,
                                 ),
-                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = nextLine.ifBlank { " " },
+                                text = line2.ifBlank { " " },
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 13.sp,
                                     lineHeight = 18.sp,
                                     fontWeight = FontWeight.Normal,
                                 ),
-                                color = Color.White.copy(alpha = 0.56f),
+                                color = Color.White.copy(alpha = 0.52f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1141,7 +1163,7 @@ private fun ExploreSongPage(
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = if (isCurrent && activeLyricPair != null) 0.65f else 0.30f),
+                    tint = Color.White.copy(alpha = if (isCurrent && activeLyricState != null) 0.65f else 0.30f),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1184,25 +1206,47 @@ private fun ExploreSongPage(
             }
 
             if (showSwipeHint) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
+                var hintVisible by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) {
+                    delay(3_500L)
+                    hintVisible = false
+                }
+                val bounce = rememberInfiniteTransition(label = "swipeHintBounce")
+                val offsetY by bounce.animateFloat(
+                    initialValue = 2f,
+                    targetValue = -6f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 700),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "swipeHintOffset",
+                )
+                AnimatedVisibility(
+                    visible = hintVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(animationSpec = tween(500)),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.56f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = swipeHintText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.56f),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .graphicsLayer { translationY = offsetY * density },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = swipeHintText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                        )
+                    }
                 }
             }
         }
