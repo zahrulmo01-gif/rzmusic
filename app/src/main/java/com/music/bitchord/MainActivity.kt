@@ -82,9 +82,11 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Upgrade
+import com.music.bitchord.data.lyrics.LyricLine
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import coil3.compose.AsyncImage
@@ -748,6 +750,7 @@ private fun BitChordApp(
     var showAppLanguage by remember { mutableStateOf(false) }
     var showTranslationLanguage by remember { mutableStateOf(false) }
     var showAccountSelector by remember { mutableStateOf(false) }
+    var showAccountSelectorSettings by remember { mutableStateOf(true) }
     var showListenBrainzLogin by remember { mutableStateOf(false) }
     var showLastfmLogin by remember { mutableStateOf(false) }
     var showResonanceLogin by remember { mutableStateOf(false) }
@@ -1325,8 +1328,24 @@ private fun BitChordApp(
     var forYouSavedSongId by remember { mutableStateOf<String?>(null) }
     var forYouSavedPositionMs by remember { mutableLongStateOf(0L) }
     var forYouSavedDurationMs by remember { mutableLongStateOf(0L) }
+    var forYouSavedLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
     var pendingForYouSeekMs by remember { mutableLongStateOf(0L) }
     var playingFromForYou by remember { mutableStateOf(false) }
+    val onForYouSurface = selectedTab == TAB_HOME &&
+        route == null && detail == null && selectedMoodGenre == null
+    var wasOnForYouSurface by remember { mutableStateOf(onForYouSurface) }
+    LaunchedEffect(onForYouSurface) {
+        if (wasOnForYouSurface && !onForYouSurface && playingFromForYou) {
+            player.song?.let { active ->
+                forYouSavedSongId = active.videoId
+                forYouSavedPositionMs = player.position.positionMs
+                forYouSavedDurationMs = player.durationMs
+                forYouSavedLyrics = lyrics
+            }
+            controller?.pause()
+        }
+        wasOnForYouSurface = onForYouSurface
+    }
     val exploreListState = rememberLazyListState()
     val moodGenreListState = rememberLazyListState()
     val libraryListState = rememberLazyListState()
@@ -1461,12 +1480,11 @@ private fun BitChordApp(
     val queueLabel = stringResource(R.string.queue)
     val sharedLinkLabel = stringResource(R.string.shared_link)
     val openedFileLabel = stringResource(R.string.opened_file)
-    val tabs = remember(homeLabel, exploreLabel, libraryLabel, searchLabel, meLabel) {
+    val tabs = remember(homeLabel, exploreLabel, libraryLabel, meLabel) {
         listOf(
             BottomTab(homeLabel, BitChordIcons.Home),
             BottomTab(exploreLabel, BitChordIcons.TabExplore),
             BottomTab(libraryLabel, BitChordIcons.TabLibrary),
-            BottomTab(searchLabel, BitChordIcons.TabSearch),
             BottomTab(meLabel, Icons.Rounded.Person),
         )
     }
@@ -1661,6 +1679,7 @@ private fun BitChordApp(
         if (allSongs.getOrNull(allIndex)?.isUnresolvedSpotify == true) return
         val songs = allSongs.filterNot { it.isUnresolvedSpotify }
         val index = songs.indexOf(allSongs.getOrNull(allIndex)).coerceAtLeast(0)
+        playingFromForYou = false
         playRequestGeneration++
         activeRadioSeed = null
         scope.launch {
@@ -3748,8 +3767,8 @@ private fun BitChordApp(
                                     HomeScreen(
                                         state = if (selectedHomeChip != null) visibleHomeChipFeed else visibleHomeState,
                                         listState = homeListState,
-                                        currentSong = player.song,
-                                        isPlaying = player.isPlaying,
+                                        currentSong = if (playingFromForYou) player.song else null,
+                                        isPlaying = playingFromForYou && player.isPlaying,
                                         title = stringResource(R.string.listen_now),
                                         signedIn = signedIn,
                                         onSignIn = { webSession = WebSessionMode.SIGN_IN },
@@ -3795,12 +3814,16 @@ private fun BitChordApp(
                                         onLoadMore = if (selectedHomeChip != null) viewModel::loadMoreHomeChip else viewModel::loadMoreHome,
                                         loadingMore = if (selectedHomeChip != null) homeChipLoadingMore else homeLoadingMore,
                                         selectedHomeTab = HOME_TAB_EXPLORE,
-                                        playbackPosition = player.position,
-                                        playbackPositionMs = player.position.positionMs,
-                                        playbackDurationMs = player.durationMs,
-                                        lyrics = lyrics,
-                                        lyricsChecked = lyricsChecked,
-                                        isCurrentLiked = player.song?.let { likeStatusOf(it) == LikeStatus.LIKE } ?: false,
+                                        playbackPosition = if (playingFromForYou) player.position else null,
+                                        playbackPositionMs = if (playingFromForYou) player.position.positionMs else forYouSavedPositionMs,
+                                        playbackDurationMs = if (playingFromForYou) player.durationMs else forYouSavedDurationMs,
+                                        lyrics = if (playingFromForYou) lyrics else null,
+                                        lyricsChecked = if (playingFromForYou) lyricsChecked else true,
+                                        isCurrentLiked = if (playingFromForYou) {
+                                            player.song?.let { likeStatusOf(it) == LikeStatus.LIKE } ?: false
+                                        } else {
+                                            false
+                                        },
                                         onToggleLike = { item ->
                                             val target = player.song?.takeIf { it.videoId == item.videoId } ?: shelfSong(item)
                                             if (target != null) toggleLikeOf(target)
@@ -3812,10 +3835,16 @@ private fun BitChordApp(
                                         savedExploreSongId = forYouSavedSongId,
                                         savedExplorePositionMs = forYouSavedPositionMs,
                                         savedExploreDurationMs = forYouSavedDurationMs,
+                                        savedExploreLyrics = forYouSavedLyrics,
                                         onSaveExplorePlayback = { videoId, posMs, durMs ->
-                                            forYouSavedSongId = videoId
-                                            forYouSavedPositionMs = posMs
-                                            forYouSavedDurationMs = durMs
+                                            if (playingFromForYou) {
+                                                forYouSavedSongId = videoId
+                                                forYouSavedPositionMs = posMs
+                                                forYouSavedDurationMs = durMs
+                                                if (!lyrics.isNullOrEmpty()) {
+                                                    forYouSavedLyrics = lyrics
+                                                }
+                                            }
                                         },
                                     )
                                 }
@@ -4107,7 +4136,15 @@ private fun BitChordApp(
                                 TAB_ME -> ProfileMeScreen(
                                     account = account,
                                     signedIn = signedIn,
-                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                    onSignIn = {
+                                        if (signedIn) {
+                                            viewModel.loadChannels()
+                                            showAccountSelectorSettings = false
+                                            showAccountSelector = true
+                                        } else {
+                                            webSession = WebSessionMode.SIGN_IN
+                                        }
+                                    },
                                     onOpenReplay = { navigator.push(AppRoute.Replay) },
                                     onOpenHistory = { navigator.push(AppRoute.History) },
                                     onOpenDownloads = { navigator.push(AppRoute.Downloads) },
@@ -4261,9 +4298,10 @@ private fun BitChordApp(
                                 detail != null && detailActiveShelf != null -> detailActiveShelf?.title.orEmpty()
                                 detail != null -> detail.title
                                 selectedMoodGenre != null -> selectedMoodGenre?.title.orEmpty()
-                                else -> tabs[selectedTab].let {
+                                selectedTab == TAB_SEARCH -> searchLabel
+                                else -> tabs.getOrNull(selectedTab)?.let {
                                     if (it.label == "Play") stringResource(R.string.listen_now) else it.label
-                                }
+                                }.orEmpty()
                             }
                         },
                         // Every page, in either material, uses separated floating
@@ -4581,19 +4619,28 @@ private fun BitChordApp(
                                 if (route != AppRoute.Downloads) {
                                     TopBarDownloadButton(onClick = { navigator.push(AppRoute.Downloads) })
                                 }
-                                // Not on a release page, whose pill already carries
-                                // three of its own controls — Apple Music leaves the
-                                // profile off its album pages too.
-                                if (!isReleaseDetail) TopBarAccountButton(
-                                    account = account,
-                                    onClick = {
-                                        if (signedIn) {
-                                            viewModel.loadChannels()
-                                            showAccountSelector = true
-                                        } else navigator.push(AppRoute.Settings)
-                                    },
-                                    onSwipeProfile = { forward -> viewModel.stepProfile(forward) },
-                                )
+                                // Header Search button replaces the Account button (Account moved to the Saya tab).
+                                if (!isReleaseDetail && selectedTab != TAB_SEARCH) {
+                                    IconButton(
+                                        onClick = {
+                                            navigator.clear()
+                                            viewModel.closeMoodGenre()
+                                            selectedTab = TAB_SEARCH
+                                            viewModel.onQueryChange("")
+                                            searchFocusRequested = true
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = stringResource(R.string.search),
+                                            tint = if (selectedTab == TAB_HOME && route == null && detail == null && selectedMoodGenre == null) {
+                                                Color.White
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         },
                     )
@@ -4680,7 +4727,7 @@ private fun BitChordApp(
                         val exploreBarScroll = rememberFloatingTabBarScrollConnection()
                         GlassNavBar(
                             tabs = tabs,
-                            selectedIndex = selectedTab,
+                            selectedIndex = selectedTab.coerceIn(0, tabs.lastIndex),
                             onTabSelected = onTabSelected,
                             scrollConnection = if (inHomeForYou) exploreBarScroll else navBarScroll,
                             song = miniPlayerSong,
@@ -4740,7 +4787,7 @@ private fun BitChordApp(
                         }
                         FloatingBottomBar(
                             tabs = tabs,
-                            selectedIndex = selectedTab,
+                            selectedIndex = selectedTab.coerceIn(0, tabs.lastIndex),
                             hazeState = hazeState,
                             onTabSelected = onTabSelected,
                             onActiveTabTap = onActiveTabTap,
@@ -6192,9 +6239,14 @@ private fun BitChordApp(
                 },
                 onOpenSettings = {
                     showAccountSelector = false
+                    showAccountSelectorSettings = true
                     navigator.push(AppRoute.Settings)
                 },
-                onDismiss = { showAccountSelector = false },
+                onDismiss = {
+                    showAccountSelector = false
+                    showAccountSelectorSettings = true
+                },
+                showSettings = showAccountSelectorSettings,
             )
         }
 
@@ -6929,8 +6981,8 @@ private object PlayerSheetShape : Shape {
 private const val TAB_HOME = 0
 private const val TAB_EXPLORE = 1
 private const val TAB_LIBRARY = 2
-private const val TAB_SEARCH = 3
-private const val TAB_ME = 4
+private const val TAB_ME = 3
+private const val TAB_SEARCH = 4
 
 @Composable
 private fun ProfileMeScreen(
