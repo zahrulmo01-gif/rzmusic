@@ -339,4 +339,6 @@
     <string name="recommendations_tracks_title">Recommended for you</string>
     <string name="recommendations_empty">No recommendations available yet.</string>
     <string name="explore_swipe_hint">Swipe up for next song</string>
+    <string name="lyrics_loading_short">Loading lyrics…</string>
+    <string name="lyrics_unavailable_short">No lyrics available</string>
 </resources>

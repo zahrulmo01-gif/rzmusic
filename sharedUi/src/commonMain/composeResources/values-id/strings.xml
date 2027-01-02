@@ -241,4 +241,6 @@
     <string name="recommendations_tracks_title">Direkomendasikan untukmu</string>
     <string name="recommendations_empty">Belum ada rekomendasi saat ini.</string>
     <string name="explore_swipe_hint">Geser ke atas untuk lagu berikutnya</string>
+    <string name="lyrics_loading_short">Memuat lirik…</string>
+    <string name="lyrics_unavailable_short">Lirik tidak tersedia</string>
 </resources>

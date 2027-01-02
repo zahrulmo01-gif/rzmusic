@@ -655,8 +655,16 @@ private fun ExploreVerticalFeed(
                         MessageState(stringResource(Res.string.recommendations_empty))
                     }
                 } else {
-                    val safeInitialPage = initialPage.coerceIn(0, trackEntries.lastIndex)
-                    val pagerState = rememberPagerState(initialPage = safeInitialPage, pageCount = { trackEntries.size })
+                    val restoredPage = remember(trackEntries, savedSongId, currentSong?.videoId, initialPage) {
+                        val bySaved = savedSongId?.let { id -> trackEntries.indexOfFirst { it.first.videoId == id } } ?: -1
+                        val byCurrent = currentSong?.videoId?.let { id -> trackEntries.indexOfFirst { it.first.videoId == id } } ?: -1
+                        when {
+                            bySaved >= 0 -> bySaved
+                            byCurrent >= 0 -> byCurrent
+                            else -> initialPage.coerceIn(0, trackEntries.lastIndex)
+                        }
+                    }
+                    val pagerState = rememberPagerState(initialPage = restoredPage, pageCount = { trackEntries.size })
                     val scope = rememberCoroutineScope()
                     val latestEntries by rememberUpdatedState(trackEntries)
                     val latestOnItemClick by rememberUpdatedState(onItemClick)
@@ -675,7 +683,7 @@ private fun ExploreVerticalFeed(
                     }
 
                     // Auto-play the new song ONLY when the user swipes to a different card.
-                    // Initialized to the restored initialPage so returning to Home never restarts playback.
+                    // Initialized to the restored page so returning to Home never restarts playback.
                     var lastSettledPage by remember { mutableIntStateOf(pagerState.settledPage) }
                     LaunchedEffect(pagerState) {
                         snapshotFlow { pagerState.settledPage }.collect { settled ->
@@ -691,7 +699,6 @@ private fun ExploreVerticalFeed(
                     // Save the active song and its playback timestamp in session memory.
                     LaunchedEffect(pagerState.settledPage, currentSong?.videoId, playbackPositionMs, playbackDurationMs) {
                         val page = pagerState.settledPage
-                        latestOnPageChanged(page)
                         val entry = trackEntries.getOrNull(page) ?: return@LaunchedEffect
                         val videoId = entry.first.videoId ?: return@LaunchedEffect
                         if (isCurrentTrack(entry.first)) {
@@ -895,12 +902,14 @@ private fun ExploreSongPage(
         0f
     }
 
-    // Current synced lyric line driven by the real Player lyric playhead.
-    val currentLyricText = if (!isCurrent || lyrics.isNullOrEmpty()) {
+    // Current + next synced lyric lines driven by the real Player lyric playhead.
+    val activeLyricPair: Pair<String, String>? = if (!isCurrent || lyrics.isNullOrEmpty()) {
         null
     } else {
-        val active = lyrics.lastOrNull { it.timeMs <= livePositionMs } ?: lyrics.first()
-        active.text.takeIf { it.isNotBlank() }
+        val activeIndex = lyrics.indexOfLast { it.timeMs <= livePositionMs }.coerceAtLeast(0)
+        val current = lyrics.getOrNull(activeIndex)?.text.orEmpty()
+        val next = lyrics.getOrNull(activeIndex + 1)?.text.orEmpty()
+        if (current.isBlank() && next.isBlank()) null else current to next
     }
 
     val mediaModifier = Modifier
@@ -1055,48 +1064,86 @@ private fun ExploreSongPage(
                 }
             }
 
-            // Live rolling 2-line synced lyric preview (tap to open full lyrics).
-            if (isCurrent && currentLyricText != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenFullLyrics)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            // Always-visible 2-line rolling synced lyric preview (current + next line).
+            val loadingText = stringResource(Res.string.lyrics_loading_short)
+            val unavailableText = stringResource(Res.string.lyrics_unavailable_short)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = isCurrent, onClick = onOpenFullLyrics)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isCurrent && activeLyricPair != null) {
                     AnimatedContent(
-                        targetState = currentLyricText,
+                        targetState = activeLyricPair,
                         transitionSpec = {
                             (slideInVertically { it / 2 } + fadeIn()) togetherWith
                                 (slideOutVertically { -it / 2 } + fadeOut())
                         },
-                        label = "exploreLyricLine",
+                        label = "exploreLyricPair",
                         modifier = Modifier.weight(1f),
-                    ) { line ->
+                    ) { (currentLine, nextLine) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = currentLine,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = nextLine.ifBlank { " " },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                                color = Color.White.copy(alpha = 0.56f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
-                            text = line,
+                            text = if (isCurrent && !lyricsChecked) loadingText else unavailableText,
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
-                            color = Color.White.copy(alpha = 0.92f),
-                            maxLines = 2,
+                            color = Color.White.copy(alpha = 0.56f),
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        Text(
+                            text = " ",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            ),
+                            maxLines = 1,
+                        )
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.65f),
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
-            } else {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = if (isCurrent && activeLyricPair != null) 0.65f else 0.30f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
 
             // Exact real Player ThinSlider scrubber + elapsed / remaining timestamps.
